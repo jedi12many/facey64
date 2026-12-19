@@ -44,10 +44,20 @@ EFFECTS = ["", "fireworks", "hearts", "sparkle", "glitch"]     # 0 is none
 LEAD = bytes(RATE * int(os.environ.get("LEAD_MS", "0")) // 1000)
 
 
-def to_pcm(path: str, pitch: float = 1) -> bytes:
+# A robot voice: every frequency of the voice is given the same phase, which leaves a
+# monotone buzz at the rate the windows repeat (window, how much louder to make what is left)
+ROBOT = {1: (512, 4.5), 2: (1024, 3.2), 3: (256, 5.0)}
+
+
+def to_pcm(path: str, pitch: float = 1, robot: int = 0) -> bytes:
     # raise the pitch, then restore the speed
-    shift = [] if pitch == 1 else [
-        "-af", f"aresample=22050,asetrate={round(22050 * pitch)},atempo={1 / pitch}"]
+    chain = [] if pitch == 1 else [
+        f"aresample=22050,asetrate={round(22050 * pitch)},atempo={1 / pitch}"]
+    if robot in ROBOT:
+        size, gain = ROBOT[robot]
+        chain += [f"afftfilt=real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)'"
+                  f":win_size={size}:overlap=0.75", f"volume={gain}", "alimiter=limit=0.95"]
+    shift = ["-af", ",".join(chain)] if chain else []
     return subprocess.run(
         ["ffmpeg", "-v", "error", "-i", path, *shift, "-ac", "1",
          "-ar", str(RATE), "-f", "s8", "-"],
@@ -78,7 +88,7 @@ def speak(text: str, persona: str = "") -> bytes:
         path = str(Path(tmp) / "say.wav")
         with wave.open(path, "wb") as wav:
             voice.synthesize_wav(text, wav)
-        return to_pcm(path, pitch)
+        return to_pcm(path, pitch, characters.robot(persona or "tenant"))
 
 
 def mouth_levels(pcm: bytes) -> bytes:

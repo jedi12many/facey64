@@ -270,6 +270,9 @@ static void egg_step(void)
     }
 }
 
+#ifdef __CC65__
+#pragma code-name(push, "LOWCODE")      /* low memory: see face.cfg */
+#endif
 /* ---- the SID screen: what the three voices and the filter are doing ---- */
 
 /* the SID's frequency register for each note from C0 up (a PAL clock) */
@@ -606,6 +609,9 @@ static void sid_step(void)
     d_fresh = 0;
 }
 
+#ifdef __CC65__
+#pragma code-name(pop)
+#endif
 /* ---- aquarium ---- */
 
 static const uint8_t pat3[2][3] = { { 60, 62, 60 }, { 62, 60, 62 } };          /* left, right */

@@ -39,6 +39,8 @@ static uint8_t chip_model[8];       /* 0 unknown, 1 6581, 2 8580, 3 either */
 extern uint16_t music_left;
 void music_start(void);
 void music_stop(void);
+void chars_init(void);              /* chars.s: our characters at $2000, and the screen using them */
+void chars_off(void);
 #define MUSIC_BASE 0x100000UL       /* above the two speech buffers */
 #define MUSIC_BANKS 32              /* 2 MB of REU holds it all */
 #define MUSIC_MAX 20000u            /* frames, 25 bytes for each chip */
@@ -136,12 +138,11 @@ static void sting(uint8_t id)
 
 static void draw_face(void)
 {
-    draw_brows(mood);
+    draw_brows(mood);                   /* the whole picture, then what moves in it */
     draw_eyes(mood, look, 0);
     mouth = 0;
     draw_mouth(mood, 0);
-    CLEAR(10, 13, 1, 8);
-    CLEAR(29, 13, 1, 8);
+    draw_panel(mood, 0);
 }
 
 static void stop_fx(void)
@@ -322,9 +323,16 @@ static void animate(void)
             draw_eyes(mood, look, 0);
         }
 
-        if (mood == SAD && (age & 7) == 0) {
-            draw_tears(tear);
-            tear = (tear + 1) % 7;
+        if ((age & 7) == 0) {
+            if (mood == SAD) {
+                draw_tears(tear);
+                tear = (tear + 1) % 7;
+            }
+            if (mood == THINKING && (age & 255) >= 8) {
+                ++eye_phase;                        /* the pupils go round */
+                draw_eyes(mood, look, 0);
+            }
+            draw_panel(mood, (uint8_t)(age >> 3));
         }
     }
 
@@ -856,6 +864,8 @@ int main(void)
     }
 
     clrscr();
+    chars_init();
+    face_load();
     last = JIFFY;
     set_style(look_wanted);
 
@@ -863,6 +873,7 @@ int main(void)
         ;
 
     music_stop();
+    chars_off();
     ultimate_audio_stop(0);
     set_hum(0);
     SIDREG[11] = 0;

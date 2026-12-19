@@ -63,7 +63,7 @@ a few spellings (facey, fasey, fizzy, pacey) are accepted.
 
 ## Make your own characters
 
-Three come with it: the tenant, Monty and Juno (a bright, playful woman with the `en_US-amy-medium` voice, which `install.sh` downloads).
+Four come with it: the tenant, Monty, Juno (a bright, playful woman with the `en_US-amy-medium` voice, which `install.sh` downloads) and Bit, a literal-minded robot with a robot voice.
 
 | Command | Does |
 |---|---|
@@ -72,9 +72,24 @@ Three come with it: the tenant, Monty and Juno (a bright, playful woman with the
 | `bot voice en_US-ryan-low` | download another Piper voice |
 
 Each is a text file in `~/.facey64/characters/`, so updates never overwrite
-it. The optional lines at the top pick its voice, pitch and greeting; the rest
+it. The optional lines at the top pick its voice, pitch, greeting and whether it sounds like a robot (`# robot: 1`, or 2 for deeper, 3 for thin and high; the effect is made with ffmpeg, so there is nothing to install); the rest
 describes who it is (used when there is an API key). `bot restart`, then press
 `p` on the C64.
+
+## The face
+
+The face is a picture, `shard/art/face.png`: 128 x 128 pixels, which is 16 x 16 of the C64's
+8 x 8 text cells, black with three more colours (head, cheeks, forehead panel). `python3
+tools/mkface.py` turns it into `shard/faceart.h` (needs Pillow; the result is kept in the
+repository, so building does not), and the program draws it with characters of its own kept
+at `$2000` (`face.cfg`, `chars.s`). Each cell can hold black and one other colour, and the tool
+says which cell does not. The code redraws a few cells as it goes, so what you draw there is
+only a first look: the pupils (they slide, and circle in opposite directions while he
+thinks), the forehead panel (a heart, an exclamation mark, a question mark, falling drops, a
+flashing zigzag or a chequer, by mood), the corners of the mouth (curled up or flipped
+down, filled in, or open wide in black as he talks) and a column of cheek under each eye
+for tears. Their places are listed in `tools/mkface.py`. For now every character has this face;
+the colours follow the theme (`c`) and the mood.
 
 ## Day to day
 

@@ -1,8 +1,12 @@
 /*
- * The face, drawn with solid blocks into screen and colour RAM. Plain C with no
- * C64 calls, so it can also be rendered on a PC to check the layout.
+ * The face: a 16 x 16 cell picture (art/face.png, turned into faceart.h by
+ * tools/mkface.py) drawn with characters of our own, kept in RAM at $2000. Most of
+ * it is fixed; the pupils, the panel on the forehead, the corners of the mouth and
+ * the tear columns are cells whose pixels this file redraws as the face moves.
+ * Plain C with no C64 calls, so it can also be rendered on a PC to check it.
  */
 #include <stdint.h>
+#include <string.h>
 
 #ifndef SCREEN
 #define SCREEN ((uint8_t *)0x0400)
@@ -19,16 +23,6 @@ static const uint8_t *palette = mood_colour;
 #define SHADE(mood) (tint ? tint : palette[mood])
 
 enum { FX_NONE, FX_FIREWORKS, FX_HEARTS, FX_SPARKLE, FX_GLITCH, FX_SLEEP, FXS };
-
-/* left brow, one row per column, outer end first; the right brow mirrors it */
-static const uint8_t brows[MOODS][6] = {
-    { 5, 5, 5, 5, 5, 5 },
-    { 5, 4, 4, 4, 4, 5 },
-    { 6, 6, 5, 5, 4, 4 },
-    { 4, 4, 5, 5, 6, 6 },
-    { 3, 3, 3, 3, 3, 3 },
-    { 4, 3, 3, 3, 4, 4 }
-};
 
 #ifdef __CC65__
 /* fill.s does the work: set the six numbers, then call it */
@@ -65,74 +59,262 @@ static void fill(uint8_t x, uint8_t y, uint8_t w, uint8_t h,
 #define BLOCK(x, y, w, h, c) fill(x, y, w, h, 160, c)
 #define CLEAR(x, y, w, h)    fill(x, y, w, h, 32, 0)
 
-/* look: 0 left, 1 centre, 2 right */
-static void draw_eyes(uint8_t mood, uint8_t look, uint8_t shut)
-{
-    uint8_t e, x, c = SHADE(mood);
-    uint8_t top = mood == ANNOYED ? 9 : 8;
-    uint8_t height = mood == ANNOYED ? 3 : 5;
-    uint8_t py = mood == THINKING ? 8 : 10;
+#ifndef CHARS
+#define CHARS ((uint8_t *)0x2000)           /* the character set: 256 glyphs of 8 bytes */
+#endif
+#include "faceart.h"
 
-    for (e = 0; e < 2; ++e) {
-        x = e ? 25 : 9;
-        CLEAR(x, 8, 6, 5);
-        if (shut) {
-            BLOCK(x, 10, 6, 1, c);
-        } else {
-            BLOCK(x, top, 6, height, c);
-            CLEAR(x + look * 2, py, 2, 2);
-        }
-    }
-}
+#define FACE_X 12                           /* where the picture's first cell is on the screen */
+#define FACE_Y 2
+#define MOVING 26
 
-static void draw_brows(uint8_t mood)
+/* where each region's cells start among the moving cells */
+enum { R_EYE_L = 0, R_EYE_R = 4, R_PANEL = 8, R_MOUTH_L = 16, R_MOUTH_R = 18,
+       R_TEAR_L = 20, R_TEAR_R = 23 };
+
+static uint8_t canvas[MOVING * 8];          /* the pixels of the moving cells, set bit = ink */
+static uint8_t eye_phase;                   /* where a thinking pupil is on its circle */
+static uint8_t panel_key = 255;             /* what the panel shows, to draw it only when it changes */
+
+/* the character set gets the fixed tiles, and the moving cells start as drawn */
+static void face_load(void)
 {
     uint8_t i;
 
-    CLEAR(9, 3, 22, 4);
-    for (i = 0; i < 6; ++i) {
-        BLOCK(9 + i, brows[mood][i], 1, 1, SHADE(mood));
-        /* thinking raises one brow only */
-        BLOCK(30 - i, mood == THINKING ? 5 : brows[mood][i], 1, 1,
-              SHADE(mood));
+    for (i = 0; i < FACE_TILES; ++i)
+        memcpy(CHARS + face_tile_code[i] * 8, face_tile[i], 8);
+    memset(CHARS + 160 * 8, 0xff, 8);                       /* code 160: solid */
+    for (i = 0; i < MOVING; ++i) {
+        memcpy(canvas + i * 8, face_dyn_base[i], 8);
+        memcpy(CHARS + face_dyn_code[i] * 8, canvas + i * 8, 8);
     }
 }
 
-/* open: 0 at rest, 1..3 talking */
+/* send a region's pixels to the characters */
+static void upload(uint8_t first, uint8_t n)
+{
+    uint8_t i;
+
+    for (i = first; i < first + n; ++i)
+        memcpy(CHARS + face_dyn_code[i] * 8, canvas + i * 8, 8);
+}
+
+/* a pixel of a region w cells wide */
+static void pixel(uint8_t first, uint8_t w, uint8_t x, uint8_t y, uint8_t on)
+{
+    uint8_t *b = canvas + (first + (y >> 3) * w + (x >> 3)) * 8 + (y & 7);
+
+    if (on)
+        *b |= 0x80 >> (x & 7);
+    else
+        *b &= ~(0x80 >> (x & 7));
+}
+
+static void paint(uint8_t first, uint8_t n, uint8_t value)
+{
+    memset(canvas + first * 8, value, n * 8);
+}
+
+static uint8_t face_colour(uint8_t role, uint8_t mood)
+{
+    if (tint)
+        return tint;
+    if (palette == mood_colour)
+        return role == 1 ? 7 : role == 2 ? 12 : mood_colour[mood];
+    return role == 2 ? 11 : palette[mood];
+}
+
+/* the head: every cell in its place and colour (the moving ones with what they hold now) */
+static void draw_brows(uint8_t mood)
+{
+    uint8_t x, y;
+    uint16_t i;
+
+    for (i = 0, y = 0; y < 16; ++y)
+        for (x = 0; x < 16; ++x, ++i)
+            fill(FACE_X + x, FACE_Y + y, 1, 1, face_code[i], face_colour(face_role[i], mood));
+    memcpy(canvas + R_TEAR_L * 8, face_dyn_base[R_TEAR_L], 6 * 8);      /* no tears yet */
+    upload(R_TEAR_L, 6);
+    panel_key = 255;
+}
+
+/* the pupil, round and six pixels across: rows as bits */
+static const uint8_t pupil[6] = { 0x1e, 0x3f, 0x3f, 0x3f, 0x3f, 0x1e };
+static const int8_t ring_x[8] = { 0, 2, 3, 2, 0, -2, -3, -2 };
+static const int8_t ring_y[8] = { -3, -2, 0, 2, 3, 2, 0, -2 };
+
+/* look: 0 left, 1 centre, 2 right. The pupils slide inside the light squares; thinking
+ * sends them round in opposite directions. */
+static void draw_eyes(uint8_t mood, uint8_t look, uint8_t shut)
+{
+    uint8_t e, first, i, j, x, y;
+    int8_t px;
+
+    for (e = 0; e < 2; ++e) {
+        first = e ? R_EYE_R : R_EYE_L;
+        if (shut) {                                         /* a slit */
+            paint(first, 4, 0);
+            for (i = 0; i < 16; ++i) {
+                pixel(first, 2, i, 7, 1);
+                pixel(first, 2, i, 8, 1);
+            }
+        } else {
+            paint(first, 4, 0xff);
+            px = e ? 9 : 1;
+            y = mood == SAD ? 5 : mood == ANNOYED ? 3 : 1;
+            if (mood == THINKING) {
+                i = e ? (8 - eye_phase) & 7 : eye_phase & 7;
+                px = 5 + ring_x[i];
+                y = 5 + ring_y[i];
+            } else if (mood == SURPRISED) {
+                px = 5;
+                y = 5;
+            } else if (look == 0) {
+                px -= 8;
+            } else if (look == 2) {
+                px += 8;
+            }
+            if (px < 0)
+                px = 0;
+            if (px > 10)
+                px = 10;
+            x = (uint8_t)px;
+            for (j = 0; j < 6; ++j)
+                for (i = 0; i < 6; ++i)
+                    if (pupil[j] & (0x20 >> i))
+                        pixel(first, 2, x + i, y + j, 0);
+        }
+        upload(first, 4);
+    }
+}
+
+/* the corner of the mouth is a 2 x 2 chequer of 4 pixel squares: one way it curls up at its
+ * outer end (a smile), flipped it curls down; or it is filled in, or opens wide in black.
+ * side 0 left, 1 right; state 0 as drawn, 1 flipped, 2 filled, 3 wide, 4 wider */
+static void corner(uint8_t side, uint8_t state)
+{
+    uint8_t first = side ? R_MOUTH_R : R_MOUTH_L;
+    uint8_t *c = canvas + (first + (side ? 0 : 1)) * 8;     /* the cell next to the mouth */
+    uint8_t *o = canvas + (first + (side ? 1 : 0)) * 8;     /* and the one outside it */
+    uint8_t a = side ? 0xf0 : 0x0f, b = side ? 0x0f : 0xf0, i;
+
+    memcpy(canvas + first * 8, face_dyn_base[first], 16);
+    if (state == 1) {
+        i = a;
+        a = b;
+        b = i;
+    }
+    for (i = 0; i < 8; ++i) {
+        if (state == 2)
+            c[i] = 0xff;
+        else if (state >= 3)
+            c[i] = 0;
+        else
+            c[i] = i < 4 ? a : b;
+    }
+    if (state == 4)
+        memset(o, 0, 8);
+    upload(first, 2);
+}
+
+/* open: 0 at rest, 1..3 talking. At rest the mood is in the corners. */
 static void draw_mouth(uint8_t mood, uint8_t open)
 {
-    uint8_t c = SHADE(mood);
+    uint8_t l, r;
 
-    CLEAR(13, 14, 14, 7);
-    if (!open && mood == SURPRISED)
-        open = 2;
     if (open) {
-        BLOCK(15, 17 - open, 10, open * 2 + 1, c);
-        CLEAR(16, 18 - open, 8, open * 2 - 1);
-    } else if (mood == HAPPY) {
-        BLOCK(14, 16, 2, 1, c);
-        BLOCK(24, 16, 2, 1, c);
-        BLOCK(16, 17, 8, 1, c);
-    } else if (mood == SAD || mood == ANNOYED) {
-        BLOCK(16, 17, 8, 1, c);
-        BLOCK(14, 18, 2, 1, c);
-        BLOCK(24, 18, 2, 1, c);
+        l = r = open == 1 ? 2 : open == 2 ? 3 : 4;
     } else {
-        BLOCK(15, 17, 10, 1, c);
+        l = r = mood == SAD || mood == ANNOYED ? 1 : 0;
+        if (mood == HAPPY)
+            l = r = 3;
+        else if (mood == SURPRISED)
+            l = r = 4;
+        else if (mood == THINKING)
+            l = 2;
     }
+    corner(0, l);
+    corner(1, r);
 }
 
-/* step: 0..6 rows down from under each eye */
+/* the forehead panel, 8 x 16 big pixels of 2 x 2: what he feels */
+static const uint8_t panel_art[4][16] = {
+    { 0, 0, 0, 0, 0, 0x66, 0xff, 0xff, 0xff, 0x7e, 0x3c, 0x18, 0, 0, 0, 0 },          /* heart */
+    { 0, 0, 0, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0, 0, 0x18, 0x18, 0, 0 },    /* ! */
+    { 0, 0, 0, 0, 0x3c, 0x66, 0x06, 0x0c, 0x18, 0x18, 0, 0x18, 0x18, 0, 0, 0 },       /* ? */
+    { 0, 0, 0x06, 0x0c, 0x18, 0x30, 0x7e, 0x0c, 0x18, 0x30, 0x60, 0x40, 0, 0, 0, 0 }  /* zigzag */
+};
+static const uint8_t doubled[16] = { 0x00, 0x03, 0x0c, 0x0f, 0x30, 0x33, 0x3c, 0x3f,
+                                     0xc0, 0xc3, 0xcc, 0xcf, 0xf0, 0xf3, 0xfc, 0xff };
+
+static void panel_row(uint8_t y, uint8_t left, uint8_t right)
+{
+    uint8_t at = (R_PANEL + (y >> 3) * 2) * 8 + (y & 7);
+
+    canvas[at] = left;
+    canvas[at + 8] = right;
+}
+
+/* step counts in about eighths of a second; the picture is only redrawn when it changes */
+static void draw_panel(uint8_t mood, uint8_t step)
+{
+    static uint8_t rows[16];
+    uint8_t key, y, d, c;
+
+    key = mood == NEUTRAL ? (step >> 2) & 1
+        : mood == SAD ? step & 15
+        : mood == ANNOYED ? (step >> 1) & 1 : 0;
+    if (panel_key == (uint8_t)(mood * 32 + key))
+        return;
+    panel_key = (uint8_t)(mood * 32 + key);
+    if (mood == NEUTRAL) {
+        for (y = 0; y < 32; ++y) {
+            c = (((y >> 1) + key) & 1) ? 0xcc : 0x33;
+            panel_row(y, c, c);
+        }
+    } else {
+        memset(rows, 0, sizeof(rows));
+        if (mood == SAD) {                                  /* drops fall */
+            for (d = 0; d < 3; ++d) {
+                y = (key + d * 5) & 15;
+                rows[y] |= 0x40 >> d * 2 >> (d == 2);
+                rows[(y + 1) & 15] |= 0x40 >> d * 2 >> (d == 2);
+            }
+        } else if (mood == HAPPY) {
+            memcpy(rows, panel_art[0], 16);
+        } else if (mood == SURPRISED) {
+            memcpy(rows, panel_art[1], 16);
+        } else if (mood == THINKING) {
+            memcpy(rows, panel_art[2], 16);
+        } else if (key) {                                   /* annoyed flashes */
+            memcpy(rows, panel_art[3], 16);
+        }
+        for (y = 0; y < 16; ++y) {
+            panel_row(2 * y, doubled[rows[y] >> 4], doubled[rows[y] & 15]);
+            panel_row(2 * y + 1, doubled[rows[y] >> 4], doubled[rows[y] & 15]);
+        }
+    }
+    upload(R_PANEL, 8);
+}
+
+/* step: 0..6, how far the tears have run down the cheeks */
 static void draw_tears(uint8_t step)
 {
-    CLEAR(10, 13, 1, 8);
-    CLEAR(29, 13, 1, 8);
-    BLOCK(10, 13 + step, 1, 2, tint ? tint : 3);
-    BLOCK(29, 13 + (step + 3) % 7, 1, 2, tint ? tint : 3);
+    uint8_t e, y, i, j, first;
+
+    for (e = 0; e < 2; ++e) {
+        first = e ? R_TEAR_R : R_TEAR_L;
+        paint(first, 3, 0xff);
+        y = (e ? (step + 3) % 7 : step) * 3;
+        for (j = 0; j < 4; ++j)
+            for (i = 3; i < 5; ++i)
+                pixel(first, 1, i, y + j, 0);
+    }
+    upload(R_TEAR_L, 6);
 }
 
 /*
- * Effects live in the margins beside the face (columns 0-8 and 31-39, rows
+ * Effects live in the margins beside the face (columns 0-11 and 28-39, rows
  * 0-20); only the glitch runs across the face, which the caller redraws after.
  */
 static void put(int8_t x, int8_t y, uint8_t code, uint8_t colour)
@@ -143,8 +325,8 @@ static void put(int8_t x, int8_t y, uint8_t code, uint8_t colour)
 
 static void clear_margins(void)
 {
-    CLEAR(0, 0, 9, 21);
-    CLEAR(31, 0, 9, 21);
+    CLEAR(0, 0, 12, 21);
+    CLEAR(28, 0, 12, 21);
 }
 
 static uint16_t noise = 0xace1;
