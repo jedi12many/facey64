@@ -115,12 +115,16 @@ static void paint(uint8_t first, uint8_t n, uint8_t value)
     memset(canvas + first * 8, value, n * 8);
 }
 
+/* the colours of the head and cheeks (C64 colour numbers: 3 cyan, 14 light blue, 15 light grey, 7 yellow) */
+#define SKIN 3
+#define CHEEKS 14
+
 static uint8_t face_colour(uint8_t role, uint8_t mood)
 {
     if (tint)
         return tint;
     if (palette == mood_colour)
-        return role == 1 ? 7 : role == 2 ? 12 : mood_colour[mood];
+        return role == 1 ? SKIN : role == 2 ? CHEEKS : mood_colour[mood];
     return role == 2 ? 11 : palette[mood];
 }
 
