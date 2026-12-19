@@ -6,6 +6,7 @@ come with the code (server/persona*.txt). A file may start with settings:
     # voice: en_US-ryan-low     a Piper voice in ~/.facey64/voices, or a path
     # pitch: 1.1                above 1 is brighter, below 1 is deeper
     # hello: What ho!           said when you switch to this character
+    # face: robot               the robot's face; the default is the original (classic)
     # robot: 1                  a robot voice: 1 buzzy, 2 deeper, 3 thin and high; 0 or none is off
 """
 import os
@@ -16,7 +17,7 @@ from config import HOME
 
 BUNDLED = Path(__file__).parent
 MINE = HOME / "characters"
-HEADER = re.compile(r"#\s*(voice|pitch|hello|robot)\s*:\s*(.*)", re.IGNORECASE)
+HEADER = re.compile(r"#\s*(voice|pitch|hello|robot|face)\s*:\s*(.*)", re.IGNORECASE)
 
 
 def _files() -> dict:
@@ -61,6 +62,11 @@ def voice(name: str) -> str:
 
 def pitch(name: str) -> float:
     return float(_pick(name, "pitch", "PITCH", "1"))
+
+
+def face(name: str) -> str:
+    """"robot" for the robot's face; anything else is the original one."""
+    return _pick(name, "face", "FACE", "classic").lower()
 
 
 def robot(name: str) -> int:

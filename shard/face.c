@@ -145,6 +145,18 @@ static void draw_face(void)
     draw_panel(mood, 0);
 }
 
+/* 0 the original face, 1 the robot's */
+static void stop_fx(void);
+static void set_face(uint8_t which)
+{
+    if (which == robot_face)
+        return;
+    robot_face = which;
+    CLEAR(8, 0, 24, 21);                /* where either one is */
+    stop_fx();
+    draw_face();
+}
+
 static void stop_fx(void)
 {
     if (fx == FX_GLITCH) {
@@ -328,7 +340,7 @@ static void animate(void)
                 draw_tears(tear);
                 tear = (tear + 1) % 7;
             }
-            if (mood == THINKING && (age & 255) >= 8) {
+            if (robot_face && mood == THINKING && (age & 255) >= 8) {
                 ++eye_phase;                        /* the pupils go round */
                 draw_eyes(mood, look, 0);
             }
@@ -423,7 +435,7 @@ static void show_help(void)
         cputsxy(1, 24, "p who  any other key stops the music");
     } else {
         cputsxy(1, 23, "space talk p who c colour m makeover");
-        cputsxy(1, 24, "f fx s sfx h hum r again q quit");
+        cputsxy(1, 24, "f fx s sfx h hum r again x face q quit");
     }
 }
 
@@ -459,7 +471,7 @@ static int command(char key)
 {
     stir();
     if (music_on && (key == 'r' || key == 'f' || key == 's' || key == 'h' || key == 'c'
-                     || key == 'm' || key == '+' || key == '-'))
+                     || key == 'm' || key == 'x' || key == '+' || key == '-'))
         return 1;                   /* these do nothing while music plays */
     if (music_on && key != ' ' && key != 'v' && key != 'l' && key != 'u' && key != 'n') {
         music_cut = 1;
@@ -496,6 +508,8 @@ static int command(char key)
         demo = demo % (FX_GLITCH) + 1;
         start_fx(demo);
     }
+    if (key == 'x')
+        set_face(!robot_face);
     if (key == 'p' && !listening)
         tell_server(0x50);                  /* ascii "P" */
     if (key == 'n' && !listening && !waiting) {
@@ -663,6 +677,9 @@ static int receive_who(void)
         return 0;
     }
     who[header[2]] = 0;
+    if (!receive_into(header + 2, 1))   /* and the face that character has */
+        return 0;
+    set_face(header[2] == 2);
     show_now();                         /* which shows it unless a tune is playing */
     return 1;
 }

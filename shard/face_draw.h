@@ -129,7 +129,7 @@ static uint8_t face_colour(uint8_t role, uint8_t mood)
 }
 
 /* the head: every cell in its place and colour (the moving ones with what they hold now) */
-static void draw_brows(uint8_t mood)
+static void robot_brows(uint8_t mood)
 {
     uint8_t x, y;
     uint16_t i;
@@ -149,7 +149,7 @@ static const int8_t ring_y[8] = { -3, -2, 0, 2, 3, 2, 0, -2 };
 
 /* look: 0 left, 1 centre, 2 right. The pupils slide inside the light squares; thinking
  * sends them round in opposite directions. */
-static void draw_eyes(uint8_t mood, uint8_t look, uint8_t shut)
+static void robot_eyes(uint8_t mood, uint8_t look, uint8_t shut)
 {
     uint8_t e, first, i, j, x, y;
     int8_t px;
@@ -222,7 +222,7 @@ static void corner(uint8_t side, uint8_t state)
 }
 
 /* open: 0 at rest, 1..3 talking. At rest the mood is in the corners. */
-static void draw_mouth(uint8_t mood, uint8_t open)
+static void robot_mouth(uint8_t mood, uint8_t open)
 {
     uint8_t l, r;
 
@@ -260,7 +260,7 @@ static void panel_row(uint8_t y, uint8_t left, uint8_t right)
 }
 
 /* step counts in about eighths of a second; the picture is only redrawn when it changes */
-static void draw_panel(uint8_t mood, uint8_t step)
+static void robot_panel(uint8_t mood, uint8_t step)
 {
     static uint8_t rows[16];
     uint8_t key, y, d, c;
@@ -302,7 +302,7 @@ static void draw_panel(uint8_t mood, uint8_t step)
 }
 
 /* step: 0..6, how far the tears have run down the cheeks */
-static void draw_tears(uint8_t step)
+static void robot_tears(uint8_t step)
 {
     uint8_t e, y, i, j, first;
 
@@ -315,6 +315,134 @@ static void draw_tears(uint8_t step)
                 pixel(first, 1, i, y + j, 0);
     }
     upload(R_TEAR_L, 6);
+}
+
+#ifdef __CC65__
+#pragma code-name(push, "LOWCODE")      /* low memory: see face.cfg */
+#endif
+/* ---- the original face: solid blocks, with eyebrows ---- */
+
+/* left brow, one row per column, outer end first; the right brow mirrors it */
+static const uint8_t brows[MOODS][6] = {
+    { 5, 5, 5, 5, 5, 5 },
+    { 5, 4, 4, 4, 4, 5 },
+    { 6, 6, 5, 5, 4, 4 },
+    { 4, 4, 5, 5, 6, 6 },
+    { 3, 3, 3, 3, 3, 3 },
+    { 4, 3, 3, 3, 4, 4 }
+};
+
+/* look: 0 left, 1 centre, 2 right */
+static void classic_eyes(uint8_t mood, uint8_t look, uint8_t shut)
+{
+    uint8_t e, x, c = SHADE(mood);
+    uint8_t top = mood == ANNOYED ? 9 : 8;
+    uint8_t height = mood == ANNOYED ? 3 : 5;
+    uint8_t py = mood == THINKING ? 8 : 10;
+
+    for (e = 0; e < 2; ++e) {
+        x = e ? 25 : 9;
+        CLEAR(x, 8, 6, 5);
+        if (shut) {
+            BLOCK(x, 10, 6, 1, c);
+        } else {
+            BLOCK(x, top, 6, height, c);
+            CLEAR(x + look * 2, py, 2, 2);
+        }
+    }
+}
+
+static void classic_brows(uint8_t mood)
+{
+    uint8_t i;
+
+    CLEAR(10, 13, 1, 8);                /* no tears */
+    CLEAR(29, 13, 1, 8);
+    CLEAR(9, 3, 22, 4);
+    for (i = 0; i < 6; ++i) {
+        BLOCK(9 + i, brows[mood][i], 1, 1, SHADE(mood));
+        /* thinking raises one brow only */
+        BLOCK(30 - i, mood == THINKING ? 5 : brows[mood][i], 1, 1,
+              SHADE(mood));
+    }
+}
+
+/* open: 0 at rest, 1..3 talking */
+static void classic_mouth(uint8_t mood, uint8_t open)
+{
+    uint8_t c = SHADE(mood);
+
+    CLEAR(13, 14, 14, 7);
+    if (!open && mood == SURPRISED)
+        open = 2;
+    if (open) {
+        BLOCK(15, 17 - open, 10, open * 2 + 1, c);
+        CLEAR(16, 18 - open, 8, open * 2 - 1);
+    } else if (mood == HAPPY) {
+        BLOCK(14, 16, 2, 1, c);
+        BLOCK(24, 16, 2, 1, c);
+        BLOCK(16, 17, 8, 1, c);
+    } else if (mood == SAD || mood == ANNOYED) {
+        BLOCK(16, 17, 8, 1, c);
+        BLOCK(14, 18, 2, 1, c);
+        BLOCK(24, 18, 2, 1, c);
+    } else {
+        BLOCK(15, 17, 10, 1, c);
+    }
+}
+
+/* step: 0..6 rows down from under each eye */
+static void classic_tears(uint8_t step)
+{
+    CLEAR(10, 13, 1, 8);
+    CLEAR(29, 13, 1, 8);
+    BLOCK(10, 13 + step, 1, 2, tint ? tint : 3);
+    BLOCK(29, 13 + (step + 3) % 7, 1, 2, tint ? tint : 3);
+}
+
+#ifdef __CC65__
+#pragma code-name(pop)
+#endif
+/* ---- which one ---- */
+
+static uint8_t robot_face;              /* 0 the original face, 1 the robot's */
+
+static void draw_brows(uint8_t mood)
+{
+    if (robot_face)
+        robot_brows(mood);
+    else
+        classic_brows(mood);
+}
+
+static void draw_eyes(uint8_t mood, uint8_t look, uint8_t shut)
+{
+    if (robot_face)
+        robot_eyes(mood, look, shut);
+    else
+        classic_eyes(mood, look, shut);
+}
+
+static void draw_mouth(uint8_t mood, uint8_t open)
+{
+    if (robot_face)
+        robot_mouth(mood, open);
+    else
+        classic_mouth(mood, open);
+}
+
+static void draw_panel(uint8_t mood, uint8_t step)
+{
+    if (robot_face)
+        robot_panel(mood, step);
+}
+
+static void draw_tears(uint8_t step)
+{
+    if (robot_face)
+        robot_tears(step);
+    else
+        classic_tears(step);
 }
 
 /*

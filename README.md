@@ -72,7 +72,7 @@ Four come with it: the tenant, Monty, Juno (a bright, playful woman with the `en
 | `bot voice en_US-ryan-low` | download another Piper voice |
 
 Each is a text file in `~/.facey64/characters/`, so updates never overwrite
-it. The optional lines at the top pick its voice, pitch, greeting and whether it sounds like a robot (`# robot: 1`, or 2 for deeper, 3 for thin and high; the effect is made with ffmpeg, so there is nothing to install); the rest
+it. The optional lines at the top pick its voice, pitch, greeting, face and whether it sounds like a robot (`# robot: 1`, or 2 for deeper, 3 for thin and high; the effect is made with ffmpeg, so there is nothing to install); the rest
 describes who it is (used when there is an API key). `bot restart`, then press
 `p` on the C64.
 
@@ -88,8 +88,9 @@ only a first look: the pupils (they slide, and circle in opposite directions whi
 thinks), the forehead panel (a heart, an exclamation mark, a question mark, falling drops, a
 flashing zigzag or a chequer, by mood), the corners of the mouth (curled up or flipped
 down, filled in, or open wide in black as he talks) and a column of cheek under each eye
-for tears. Their places are listed in `tools/mkface.py`. For now every character has this face;
-the colours follow the theme (`c`) and the mood.
+for tears. Their places are listed in `tools/mkface.py`. The original face is still there:
+`x` swaps between the two, and a character picks its own with `# face: robot` (Bit does; the
+default is `classic`). The colours follow the theme (`c`) and the mood.
 
 ## Day to day
 
@@ -110,6 +111,7 @@ the colours follow the theme (`c`) and the mood.
 | p | next character (the name shows under the picture: "talking to ...") |
 | c | colour theme: moods, green, amber, white (facey77: rain colour) |
 | m | makeover: facey64 or facey77 |
+| x | face: the original or the robot's |
 | f | try the effects |
 | s | SID sounds on or off |
 | n | ask Monty for a different tune (any time; he picks one and says what it is) |

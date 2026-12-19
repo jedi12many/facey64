@@ -246,7 +246,8 @@ def main() -> None:
             name = "".join(c if " " <= c < "\x7f" else "?"
                            for c in (os.environ.get("PERSONA") or "tenant"))[:20]
             try:
-                client.sendall(b"AC" + bytes([len(name)]) + name.encode("ascii"))
+                face = 2 if characters.face(os.environ.get("PERSONA") or "tenant") == "robot" else 1
+                client.sendall(b"AC" + bytes([len(name)]) + name.encode("ascii") + bytes([face]))
             except OSError:
                 pass
 
