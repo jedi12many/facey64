@@ -19,7 +19,7 @@ from config import HOME
 
 BUNDLED = Path(__file__).parent
 MINE = HOME / "characters"
-HEADER = re.compile(r"#\s*(voice|pitch|hello|robot|face|synth)\s*:\s*(.*)", re.IGNORECASE)
+HEADER = re.compile(r"#?\s*(voice|pitch|hello|robot|face|synth)\s*:\s*(.*)", re.IGNORECASE)   # the # is optional
 
 
 def _files() -> dict:
@@ -41,7 +41,7 @@ def load(name: str) -> tuple[dict, str]:
     if not path:
         return {}, ""
     settings, lines = {}, path.read_text(encoding="utf-8-sig").splitlines()
-    while lines and (not lines[0].strip() or lines[0].startswith("#")):
+    while lines and (not lines[0].strip() or lines[0].startswith("#") or HEADER.match(lines[0])):
         if match := HEADER.match(lines.pop(0)):
             if value := match[2].strip():
                 settings[match[1].lower()] = value
