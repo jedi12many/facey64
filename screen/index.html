@@ -436,12 +436,13 @@ DRAW.mouth = (c, w, h, m, a) => {
   const lit = smooth((a - .35) * 1.6), n = 15, col = F.col;
   c.fillStyle = "#06090c"; rr(c, -w / 2, -h / 2, w, h, 10); c.fill();
   c.strokeStyle = "#2c353d"; c.lineWidth = 2; c.stroke();
-  const span = (w - 36) / 2 * lerp(1, F.wide, lit), vert = h / 2 - 12;
+  const span = (w - 36) / 2 * lerp(1, F.wide, lit), maxY = h / 2 - 9;
   for (let i = 0; i < n; i++) {
     const e = (i / (n - 1)) * 2 - 1, x = e * span;
     const mid = (1 - e * e) * .5 * F.curve * lit;                // a smile hangs low in the middle
-    const op = (F.base + F.open) * lit * (1 - e * e * .35);
-    const yt = (mid * 2.2 - op * .5) * vert * 1.3, yb = (mid * 2.2 + op * .5) * vert * 1.3;
+    const op = Math.min(1, (F.base + F.open) * lit) * (1 - e * e * .35);
+    // the lamps stay inside the slot: the curve takes up to .9 of the room, the opening the rest
+    const yt = clamp(mid * maxY * .9 * 1.0 - op * .55 * maxY, -maxY, maxY), yb = clamp(mid * maxY * .9 + op * .55 * maxY, -maxY, maxY);
     if (lit < .35) {
       const on = (Math.sin(now * 4 - i * .5) > .6) * .7;
       dot(c, x, 0, 4, [18, 46, 56], 1); lamp(c, x, 0, 4, col, on);
@@ -759,6 +760,7 @@ window.facey = {
   level(v) { F.open = v; },
   fx(n) { fxNow = n; fxUntil = now + 3; fxTick = 0; if (n === 4) glitchUntil = now + 1.4; },
   clock(v) { debugClock = v; },
+  hold(mood, lv) { segs.length = 0; const t = clock(); segs.push({ t0: t - 1, t1: t + 600, levels: new Uint8Array(12000).fill(lv), mood, fx: 0, fxDone: true }); queueEnd = t + 600; setState('talking'); },
   get state() { return state; },
 };
 requestAnimationFrame(ts => { last = ts / 1000; frame(ts); });
