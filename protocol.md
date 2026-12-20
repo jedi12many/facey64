@@ -58,6 +58,13 @@ changes, and shown on row 22 ("talking to NAME") when no tune is playing.
 
 `AX` (two bytes, no body) stops the music.
 
+## The screen page
+
+The page on the mini PC's screen (`server/screen.py`, `screen/index.html`) is sent the same `AF`, `AC` and
+`AL` messages, as one stream (`GET /stream` on port 6465; a zero byte between messages is a keepalive), and
+plays the speech itself. Nothing else is sent to it: no tunes. It sends its keys back with `POST /key`
+(`T`, `S`, `P`, and the header `X-Facey: 1`). The C64 and any number of pages can be connected at once.
+
 ## Listening started by the wake word
 
 `AL` and one byte, from the server: 1 means the wake word was heard and the server is

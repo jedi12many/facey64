@@ -28,6 +28,17 @@ case "${1:-help}" in
     sids)    exec "$repo/.venv/bin/python" "$repo/server/music.py" scan ;;
     launch)  exec "$repo/.venv/bin/python" "$repo/server/launch.py" "${@:2}" ;;
     config)  "${EDITOR:-nano}" "$HOME/.facey64/config" ;;
+    screen)  # the face on this machine's screen, full screen, in a browser of its own
+             port="$(sed -n 's/^SCREEN_PORT=//p' "$data/config" 2>/dev/null | tail -n 1 || true)"
+             url="http://127.0.0.1:${port:-6465}/"
+             for b in chromium chromium-browser google-chrome google-chrome-stable; do
+                 command -v "$b" >/dev/null || continue
+                 exec "$b" --kiosk --autoplay-policy=no-user-gesture-required --no-first-run \
+                     --user-data-dir="$data/browser" "$url"
+             done
+             command -v firefox >/dev/null && exec firefox --kiosk "$url"
+             echo "opening $url in your browser; press f for full screen"
+             exec xdg-open "$url" ;;
     new)     need_name "${2:-}"; mkdir -p "$data/characters"
              [[ -f "$data/characters/$2.txt" ]] || cat > "$data/characters/$2.txt" <<TEMPLATE
 # voice: en_GB-alan-medium
@@ -50,5 +61,5 @@ TEMPLATE
     update)  git -C "$repo" pull --ff-only
              "$repo/install.sh"
              desktop_env; systemctl --user restart $unit ;;
-    *)       echo "usage: bot start|stop|restart|status|logs|run|launch [facey77]|sids|config|new NAME|edit NAME|voice NAME|update" ;;
+    *)       echo "usage: bot start|stop|restart|status|logs|run|launch [facey77]|screen|sids|config|new NAME|edit NAME|voice NAME|update" ;;
 esac

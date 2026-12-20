@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>facey64</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #04080f; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+/*
+  facey64 on the mini PC's screen. The server sends this page the same messages it sends the C64
+  (see protocol.md); the page plays the speech and draws the face.
+
+  A board of parts sits at rest. When facey listens it breaks apart, the parts drift in a swarm,
+  and when he talks they have come together as a face. Everything on the face is a part on the
+  board: the board is bent into a head, so each part has a place on the board and a place on the face.
+
+  Options in the address: ?idle=SECONDS before the face folds back into a board (0: never, default 90),
+  ?hud=0 hides the status text, ?mute=1 leaves the sound off.
+*/
+const Q = new URLSearchParams(location.search);
+const IDLE_AFTER = Q.has("idle") ? +Q.get("idle") : 90;
+const HUD = Q.get("hud") !== "0";
+const W = 1920, H = 1080;
+
+const cv = document.getElementById("c"), cx = cv.getContext("2d");
+let sc = 1, ox = 0, oy = 0;
+function resize() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  cv.width = Math.round(innerWidth * d); cv.height = Math.round(innerHeight * d);
+  sc = Math.min(cv.width / W, cv.height / H);
+  ox = (cv.width - W * sc) / 2; oy = (cv.height - H * sc) / 2;
+}
+addEventListener("resize", resize); resize();
+
+// ---------------------------------------------------------------- small helpers
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const smooth = t => { t = clamp(t); return t * t * (3 - 2 * t); };
+function rng(seed) {
+  return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+
+// ---------------------------------------------------------------- the board and the head
+const BOARD = { cx: 960, cy: 530, w: 560, h: 760 };
+const HEAD = { cx: 960, top: 150, h: 780, w: 610 };
+const boardPt = (u, v) => [BOARD.cx + (u - .5) * BOARD.w, BOARD.cy + (v - .5) * BOARD.h];
+const PROFILE = [[0, .40], [.07, .68], [.17, .90], [.34, 1], [.52, .97], [.68, .86], [.83, .66], [1, .42]];
+function headHalf(v) {
+  v = clamp(v);
+  for (let i = 1; i < PROFILE.length; i++) if (v <= PROFILE[i][0]) {
+    const [v0, w0] = PROFILE[i - 1], [v1, w1] = PROFILE[i];
+    return lerp(w0, w1, smooth((v - v0) / (v1 - v0)));
+  }
+  return PROFILE[PROFILE.length - 1][1];
+}
+function headPt(u, v) {
+  const e = 2 * u - 1;
+  const x = HEAD.cx + e * headHalf(v) * HEAD.w / 2;
+  const dome = 70 * Math.pow(Math.max(0, 1 - v / .22), 1.6);
+  const chin = 50 * Math.pow(Math.max(0, (v - .82) / .18), 1.4);
+  return [x, HEAD.top + v * HEAD.h + e * e * (dome - chin)];
+}
+
+// ---------------------------------------------------------------- the parts
+const R = rng(1964);
+const pieces = [];          // everything that moves: plates and modules
+function makePiece(extra, u, v) {
+  const dx = u - .5, dy = v - .5, d = Math.hypot(dx, dy) || .01;
+  const ang = Math.atan2(dy, dx) + (R() - .5) * .9;
+  const p = Object.assign({
+    a: 0, k: 0,                        // 0 board, 1 face / 0 together, 1 flung out
+    ra: 1.6 + R() * 1.8, rk: 2 + R() * 2.5, delay: d * .7 + R() * .25,
+    dir: [Math.cos(ang), Math.sin(ang)], far: 70 + R() * 170,
+    spin: (R() - .5) * 2.4, ph: R() * 6.28, wob: 8 + R() * 22,
+  }, extra);
+  pieces.push(p);
+  return p;
+}
+
+// plates: the board cut into a mesh of quads
+const PC = 6, PR = 8;
+const grid = [];
+for (let j = 0; j <= PR; j++) {
+  grid.push([]);
+  for (let i = 0; i <= PC; i++) {
+    let u = i / PC, v = j / PR;
+    if (i > 0 && i < PC) u += (R() - .5) * .5 / PC;
+    if (j > 0 && j < PR) v += (R() - .5) * .5 / PR;
+    grid[j].push([u, v]);
+  }
+}
+const plates = [];
+for (let j = 0; j < PR; j++) for (let i = 0; i < PC; i++) {
+  const c = [grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i]];
+  const mu = (c[0][0] + c[2][0]) / 2, mv = (c[0][1] + c[2][1]) / 2;
+  const pl = makePiece({ kind: "plate", c, tone: R(), traces: [], pads: [], hole: null, mu, mv }, mu, mv);
+  const n = 2 + (R() * 3 | 0);
+  for (let t = 0; t < n; t++) {                  // a few traces, with turns at right angles and corners
+    let s = R() < .5 ? 0 : 1, tt = R(), pts = [[s, tt]];
+    let horizontal = true;
+    for (let q = 0; q < 3 + (R() * 3 | 0); q++) {
+      const last = pts[pts.length - 1], len = .15 + R() * .5;
+      let nx = last[0], ny = last[1];
+      if (horizontal) nx = clamp(last[0] + (R() < .5 ? -len : len), .04, .96); else ny = clamp(last[1] + (R() < .5 ? -len : len), .04, .96);
+      pts.push([nx, ny]); horizontal = !horizontal;
+    }
+    pl.traces.push(pts);
+  }
+  for (let q = 0; q < 3 + (R() * 4 | 0); q++) pl.pads.push([.1 + R() * .8, .1 + R() * .8, 2 + R() * 2]);
+  if ((i === 0 || i === PC - 1) && (j === 0 || j === PR - 1)) pl.hole = [i === 0 ? .3 : .7, j === 0 ? .3 : .7];
+  plates.push(pl);
+}
+
+// modules: the parts that sit on the plates
+const mods = [];
+function addMod(o) {
+  const m = makePiece(Object.assign({ kind: "mod", rot0: 0, rot1: 0, pins: 6, label: "" }, o), o.u, o.v);
+  mods.push(m); return m;
+}
+addMod({ t: "screen", u: .5, v: .115, bw: 150, bh: 64, hw: 178, hh: 76 });
+addMod({ t: "eye", side: -1, u: .29, v: .335, bw: 124, bh: 94, hw: 152, hh: 116 });
+addMod({ t: "eye", side: 1, u: .71, v: .335, bw: 124, bh: 94, hw: 152, hh: 116 });
+addMod({ t: "nose", u: .5, v: .5, bw: 34, bh: 92, hw: 50, hh: 118 });
+addMod({ t: "mouth", u: .5, v: .76, bw: 270, bh: 30, hw: 290, hh: 80 });
+addMod({ t: "ear", side: -1, u: -.075, v: .45, bw: 36, bh: 76, hw: 60, hh: 124 });
+addMod({ t: "ear", side: 1, u: 1.075, v: .45, bw: 36, bh: 76, hw: 60, hh: 124 });
+const CHIPS = [["6510", .18, .15, 74, 50], ["6581", .82, .15, 74, 50], ["CIA", .1, .27, 54, 40], ["PLA", .9, .27, 54, 40],
+  ["VIC-II", .2, .58, 86, 56], ["KERNAL", .8, .58, 86, 56], ["SID", .33, .885, 66, 44], ["ROM", .67, .885, 66, 44],
+  ["74LS", .13, .45, 40, 30], ["74LS", .87, .45, 40, 30]];
+for (const [label, u, v, w, h] of CHIPS)
+  addMod({ t: "chip", label, u, v, bw: w, bh: h, hw: w * 1.1, hh: h * 1.1, rot0: R() < .3 ? Math.PI / 2 : 0, pins: Math.max(3, w / 11 | 0) });
+for (const [u, v, c] of [[.9, .36, "#ffd23f"], [.9, .4, "#38e07b"], [.9, .44, "#ff4a4a"], [.9, .48, "#ff9d2e"]])
+  addMod({ t: "led", u, v, color: hex(c), bw: 14, bh: 14, hw: 14, hh: 14 });
+addMod({ t: "xtal", u: .14, v: .7, bw: 40, bh: 20, hw: 44, hh: 22, label: "16.000" });
+addMod({ t: "header", u: .07, v: .62, bw: 22, bh: 96, hw: 22, hh: 96 });
+for (const [u, v] of [[.12, .8], [.88, .78], [.5, .64]]) addMod({ t: "cap", u, v, bw: 24, bh: 24, hw: 26, hh: 26 });
+addMod({ t: "silk", u: .2, v: .045, bw: 120, bh: 20, hw: 120, hh: 20, label: "FACEY64" });
+addMod({ t: "silk", u: .2, v: .078, bw: 80, bh: 14, hw: 80, hh: 14, label: "REV 1.0", small: true });
+// a scatter of small parts wherever there is room
+const KEEP = [[.5, .115, .2, .07], [.29, .335, .15, .08], [.71, .335, .15, .08], [.5, .5, .06, .1], [.5, .76, .3, .05]];
+const spots = mods.map(m => [m.u, m.v]);
+let tries = 0;
+while (mods.length < 70 && tries++ < 4000) {
+  const u = .05 + R() * .9, v = .03 + R() * .94;
+  if (KEEP.some(k => Math.abs(u - k[0]) < k[2] && Math.abs(v - k[1]) < k[3])) continue;
+  if (spots.some(s => Math.hypot((u - s[0]) * 1.2, v - s[1]) < .045)) continue;
+  spots.push([u, v]);
+  const tall = R() < .5, kind = R();
+  addMod({ t: kind < .85 ? "smd" : "chip", label: "", u, v, bw: tall ? 8 : 16, bh: tall ? 16 : 8, hw: tall ? 9 : 18, hh: tall ? 18 : 9,
+    rot0: 0, tone: R(), pins: 3 });
+}
+mods.sort((p, q) => (p.bw * p.bh) - (q.bw * q.bh));       // small ones are drawn underneath
+
+// ---------------------------------------------------------------- the mind of the face
+const MOODS = {
+  0: { name: "neutral", col: "#5ee7ff", curve: .15, tilt: 0, open: 0, wide: 1, eye: 0 },
+  1: { name: "happy", col: "#7dffb0", curve: 1, tilt: 0, open: 0, wide: 1, eye: 1 },
+  2: { name: "sad", col: "#6fa8ff", curve: -.8, tilt: -.7, open: 0, wide: 1, eye: 0 },
+  3: { name: "annoyed", col: "#ff8a4a", curve: -.4, tilt: .85, open: 0, wide: 1, eye: 0 },
+  4: { name: "surprised", col: "#fff0a0", curve: 0, tilt: 0, open: .95, wide: .3, eye: 2 },
+  5: { name: "thinking", col: "#c59bff", curve: -.05, tilt: .15, open: 0, wide: .8, eye: 0 },
+};
+const F = {                      // what the face is doing right now, eased towards what it should
+  col: hex("#5ee7ff"), curve: .15, tilt: 0, base: 0, wide: 1, eye: 0, ring: 0,
+  gx: 0, gy: 0, gxr: 0, gyr: 0, blink: 0, open: 0, level: 0,
+  mood: 0, think: 0,
+};
+let state = "idle";              // idle, listening, thinking, talking, ready
+let stateAt = 0, lastActive = 0;
+let conn = false, who = "", faceKind = 1;
+const target = { a: 0, k: 0, at: 0 };
+const segs = [];                 // speech being played: {t0, t1, levels, mood, fx}
+let audio = null, queueEnd = 0, queueLive = false, soundLocked = false;
+
+function setTarget(a, k) { target.a = a; target.k = k; target.at = now; }
+function setState(s) {
+  if (s === state) return;
+  state = s; stateAt = now;
+  if (s === "idle") setTarget(0, 0);
+  else if (s === "listening") setTarget(1, 1);
+  else if (s === "thinking") setTarget(1, .55);
+  else setTarget(1, 0);
+  if (s !== "idle") lastActive = now;
+  if (s === "listening" || s === "thinking") F.mood = s === "thinking" ? 5 : 0;
+}
+
+// ---------------------------------------------------------------- sound
+function startAudio() {
+  if (audio || Q.get("mute") === "1") return;
+  try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  if (audio.state === "suspended") audio.resume();
+}
+function checkAudio() { soundLocked = !!audio && audio.state !== "running" && Q.get("mute") !== "1"; }
+function enqueue(pcm, rate, levels, mood, fx) {
+  if (!audio) startAudio();
+  const live = audio && audio.state === "running";
+  if (live !== queueLive) { queueLive = live; queueEnd = 0; segs.length = 0; }       // the sound's clock and the page's differ
+  const t = clock();
+  const dur = pcm.length / rate;
+  const start = Math.max(t + .06, queueEnd);
+  if (live) {
+    const buf = audio.createBuffer(1, pcm.length, rate), d = buf.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) d[i] = pcm[i] / 128;
+    const src = audio.createBufferSource(); src.buffer = buf;
+    const g = audio.createGain(); g.gain.value = .9;
+    src.connect(g).connect(audio.destination); src.start(start);
+  }
+  queueEnd = start + dur;
+  segs.push({ t0: start, t1: start + dur, levels, mood, fx, fxDone: false });
+  lastActive = now;
+  if (state !== "talking") setState("talking");
+}
+const clock = () => audio && audio.state === "running" ? audio.currentTime : now;
+
+// ---------------------------------------------------------------- the server's messages
+function parse(buf) {
+  let p = 0;
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  while (p < buf.length) {
+    if (buf[p] === 0) { p++; continue; }                       // keepalive
+    if (buf.length - p < 3) break;
+    const kind = String.fromCharCode(buf[p], buf[p + 1]);
+    if (kind === "AF") {
+      if (buf.length - p < 11) break;
+      const div = dv.getUint16(p + 2, true), len = dv.getUint32(p + 4, true), flags = buf[p + 8], nl = dv.getUint16(p + 9, true);
+      if (buf.length - p < 11 + nl + len) break;
+      const levels = buf.slice(p + 11, p + 11 + nl);
+      const pcm = new Int8Array(buf.buffer.slice(buf.byteOffset + p + 11 + nl, buf.byteOffset + p + 11 + nl + len));
+      p += 11 + nl + len;
+      if (len === 0) { if (state === "thinking" || state === "listening") { setState("ready"); } continue; }
+      enqueue(pcm, Math.round(6250000 / div), levels, flags & 7, (flags >> 3) & 15);
+    } else if (kind === "AC") {
+      const n = buf[p + 2];
+      if (buf.length - p < 4 + n) break;
+      who = String.fromCharCode(...buf.slice(p + 3, p + 3 + n)); faceKind = buf[p + 3 + n]; p += 4 + n;
+    } else if (kind === "AL") {
+      const on = buf[p + 2]; p += 3;
+      lastActive = now;
+      setState(on ? "listening" : "thinking");
+    } else { p = buf.length; }                                  // not understood: start again at the next message
+  }
+  return buf.slice(p);
+}
+async function connect() {
+  try {
+    const r = await fetch("/stream", { cache: "no-store" });
+    const rd = r.body.getReader();
+    let buf = new Uint8Array(0);
+    conn = true;
+    for (;;) {
+      const { done, value } = await rd.read();
+      if (done) break;
+      const joined = new Uint8Array(buf.length + value.length);
+      joined.set(buf); joined.set(value, buf.length);
+      buf = parse(joined);
+    }
+  } catch (e) { /* the server is not there yet */ }
+  conn = false;
+  setTimeout(connect, 2000);
+}
+function key(k) { fetch("/key", { method: "POST", headers: { "X-Facey": "1" }, body: k }).catch(() => {}); }
+
+function talkButton() {
+  startAudio();
+  if (state === "listening") { key("S"); setState("thinking"); }
+  else { key("T"); setState("listening"); }
+}
+addEventListener("keydown", e => {
+  startAudio();
+  if (e.repeat) return;
+  if (e.key === " ") { e.preventDefault(); talkButton(); }
+  else if (e.key === "p" || e.key === "P") key("P");
+  else if (e.key === "f" || e.key === "F") { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
+});
+addEventListener("pointerdown", () => { startAudio(); });
+cv.addEventListener("click", talkButton);
+const pad = {};
+function pollPad() {
+  for (const g of navigator.getGamepads ? navigator.getGamepads() : []) {
+    if (!g) continue;
+    g.buttons.forEach((b, i) => {
+      const id = g.index + ":" + i;
+      if (b.pressed && !pad[id]) { if (i === 0 || i === 1) talkButton(); else if (i === 2 || i === 3) key("P"); }
+      pad[id] = b.pressed;
+    });
+  }
+}
+
+// ---------------------------------------------------------------- drawing: parts
+function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
+function glowStroke(c, w, h, col, alpha, r) {
+  if (alpha < .02) return;
+  c.save(); c.globalCompositeOperation = "lighter";
+  c.strokeStyle = rgba(col, alpha * .25); c.lineWidth = 6; rr(c, -w / 2, -h / 2, w, h, r); c.stroke();
+  c.strokeStyle = rgba(col, alpha * .8); c.lineWidth = 1.5; rr(c, -w / 2, -h / 2, w, h, r); c.stroke();
+  c.restore();
+}
+function dot(c, x, y, r, col, a) {
+  c.fillStyle = rgba(col, a); c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+}
+function lamp(c, x, y, r, col, a) {          // a lit dot with a halo
+  if (a < .02) return;
+  c.save(); c.globalCompositeOperation = "lighter";
+  dot(c, x, y, r * 2.1, col, a * .16);
+  dot(c, x, y, r * 1.35, col, a * .45);
+  c.restore();
+  dot(c, x, y, r * .8, [255, 255, 255].map((v, i) => lerp(col[i], v, .55)), a);
+}
+
+const DRAW = {};
+DRAW.chip = (c, w, h, m, a) => {
+  const n = m.pins, pw = Math.max(2, w / (n * 2.2));
+  c.fillStyle = "#aeb6be";
+  for (let i = 0; i < n; i++) {
+    const x = -w / 2 + (i + .5) * w / n - pw / 2;
+    c.fillRect(x, -h / 2 - 4, pw, 5); c.fillRect(x, h / 2 - 1, pw, 5);
+  }
+  const g = c.createLinearGradient(0, -h / 2, 0, h / 2); g.addColorStop(0, "#2b3138"); g.addColorStop(1, "#0d1014");
+  c.fillStyle = g; rr(c, -w / 2, -h / 2, w, h, 3); c.fill();
+  c.strokeStyle = "#3b434c"; c.lineWidth = 1; c.stroke();
+  dot(c, -w / 2 + 6, -h / 2 + 6, 2, [150, 160, 170], .8);
+  if (m.label) { c.fillStyle = "rgba(205,215,225,.75)"; c.font = `${Math.min(h * .3, 13) | 0}px monospace`; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(m.label, 3, 2); }
+  glowStroke(c, w, h, F.col, smooth((a - .5) * 2) * .8, 3);
+};
+DRAW.smd = (c, w, h, m) => {
+  const horiz = w >= h, e = (horiz ? w : h) * .26;
+  c.fillStyle = m.tone < .5 ? "#15181c" : "#a98a55";
+  c.fillRect(-w / 2, -h / 2, w, h);
+  c.fillStyle = "#c9ccd1";
+  if (horiz) { c.fillRect(-w / 2, -h / 2, e, h); c.fillRect(w / 2 - e, -h / 2, e, h); }
+  else { c.fillRect(-w / 2, -h / 2, w, e); c.fillRect(-w / 2, h / 2 - e, w, e); }
+};
+DRAW.led = (c, w, h, m, a) => {
+  const on = .55 + .45 * Math.sin(now * 3 + m.ph);
+  c.fillStyle = "#101418"; rr(c, -9, -9, 18, 18, 3); c.fill();
+  lamp(c, 0, 0, 6, F.led ? F.col : m.color, a > .8 ? .6 + .3 * on : .5 + .5 * on);
+};
+DRAW.xtal = (c, w, h, m) => {
+  const g = c.createLinearGradient(0, -h / 2, 0, h / 2); g.addColorStop(0, "#e8ecf0"); g.addColorStop(1, "#8b939c");
+  c.fillStyle = g; rr(c, -w / 2, -h / 2, w, h, h / 2); c.fill();
+  c.fillStyle = "#3a4048"; c.font = "8px monospace"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(m.label, 0, 1);
+};
+DRAW.cap = (c, w) => {
+  const g = c.createRadialGradient(-w * .15, -w * .15, 1, 0, 0, w / 2); g.addColorStop(0, "#5a6270"); g.addColorStop(1, "#1d2229");
+  c.fillStyle = g; c.beginPath(); c.arc(0, 0, w / 2, 0, 6.2832); c.fill();
+  c.strokeStyle = "#b9c0c8"; c.lineWidth = 1.5; c.stroke();
+  c.beginPath(); c.moveTo(-w * .25, 0); c.lineTo(w * .25, 0); c.moveTo(0, -w * .25); c.lineTo(0, w * .25); c.stroke();
+};
+DRAW.header = (c, w, h) => {
+  c.fillStyle = "#101316"; rr(c, -w / 2, -h / 2, w, h, 2); c.fill();
+  c.fillStyle = "#d3b05a";
+  for (let i = 0; i < 8; i++) { c.fillRect(-7, -h / 2 + 6 + i * 11.5, 5, 5); c.fillRect(2, -h / 2 + 6 + i * 11.5, 5, 5); }
+};
+DRAW.silk = (c, w, h, m, a) => {
+  const al = (1 - smooth(a * 1.6)) * .9;
+  if (al < .02) return;
+  c.fillStyle = `rgba(235,240,235,${al})`; c.font = `${m.small ? 12 : 22}px monospace`; c.textAlign = "center"; c.textBaseline = "middle";
+  c.fillText(m.label, 0, 0);
+};
+DRAW.nose = (c, w, h, m, a) => {
+  const g = c.createLinearGradient(-w / 2, 0, w / 2, 0); g.addColorStop(0, "#1b3d3c"); g.addColorStop(.5, "#3f7f74"); g.addColorStop(1, "#16322f");
+  c.fillStyle = g; c.beginPath(); c.moveTo(-w * .22, -h / 2); c.lineTo(w * .22, -h / 2); c.lineTo(w / 2, h / 2); c.lineTo(-w / 2, h / 2); c.closePath(); c.fill();
+  c.strokeStyle = "rgba(0,0,0,.5)"; c.stroke();
+  const l = smooth((a - .6) * 2.5);
+  lamp(c, -w * .22, h * .36, 3, F.col, l * .8); lamp(c, w * .22, h * .36, 3, F.col, l * .8);
+  c.fillStyle = "#14181c"; c.fillRect(-w * .12, -h * .3, w * .24, h * .3);
+};
+DRAW.ear = (c, w, h, m, a) => {
+  const g = c.createLinearGradient(0, -h / 2, 0, h / 2); g.addColorStop(0, "#2f6f63"); g.addColorStop(1, "#15332f");
+  c.fillStyle = g; rr(c, -w / 2, -h / 2, w, h, w / 2); c.fill();
+  c.strokeStyle = "rgba(0,0,0,.5)"; c.stroke();
+  c.fillStyle = "#c6a24e"; c.beginPath(); c.arc(0, -h / 2 + 10, 4, 0, 6.2832); c.fill();
+  c.fillStyle = "#0d1a19"; c.beginPath(); c.arc(0, -h / 2 + 10, 1.8, 0, 6.2832); c.fill();
+  const l = smooth((a - .6) * 2.5);
+  c.save(); c.globalCompositeOperation = "lighter";
+  for (let i = 0; i < 3; i++) {
+    const rad = (w * .12) + i * w * .14, al = l * (.25 + .6 * clamp(F.level * 1.4 - i * .2 + .15));
+    c.strokeStyle = rgba(F.col, al); c.lineWidth = 2;
+    c.beginPath(); c.arc(0, h * .12, rad, Math.PI * (m.side < 0 ? .55 : -.45), Math.PI * (m.side < 0 ? 1.45 : .45), false); c.stroke();
+  }
+  c.restore();
+};
+
+// the matrix an eye is made of: 10 columns by 8 rows of lamps
+function eyePattern(x, y, m, gx, gy) {
+  // x, y in -1..1 inside the eye. Returns brightness 0..1
+  const e = F.eye, open = 1 - F.blink;
+  let ry = (e === 2 ? 1 : .8) * open, rx = e === 2 ? 1 : .95;
+  if (e === 1) {                                  // happy: a curved slit, as in ^ ^
+    const yy = .25 - .75 * (1 - x * x), d = Math.abs(y - yy);
+    return clamp(1.2 - d * 3.2) * (1 - F.blink * .7);
+  }
+  // lids: for the left eye the nose is on its right
+  const inner = x * m.side * -1;
+  if (y < -1.05 + .35 * Math.abs(F.tilt) + F.tilt * .5 * inner) return 0;
+  const ex = x / rx, ey = y / Math.max(ry, .12);
+  const rim = Math.hypot(ex, ey);
+  if (rim > 1.02) return 0;
+  const px = m.gxy[0] * .42, py = m.gxy[1] * .34;
+  const pr = e === 2 ? .34 : .56;
+  const pd = Math.hypot(x - px, (y - py) * 1.1);
+  let b = rim > .8 ? .5 : .14;                      // the white of the eye, brighter at its rim
+  if (pd < pr) b = pd < pr * .38 ? .3 : 1;           // the iris, with a dark pupil
+  else if (pd < pr + .2) b = Math.max(b, .7 - (pd - pr) * 2);
+  return b * clamp(open * 1.5);
+}
+DRAW.eye = (c, w, h, m, a, k) => {
+  const lit = smooth((a - .35) * 1.6);
+  c.fillStyle = "#06090c"; rr(c, -w / 2, -h / 2, w, h, 8); c.fill();
+  c.strokeStyle = "#2c353d"; c.lineWidth = 2; c.stroke();
+  const cols = 10, rows = 8, px = (w - 16) / cols, py = (h - 16) / rows, rad = Math.min(px, py) * .36;
+  const col = F.col;
+  const g = m.side < 0 ? F : F;
+  m.gxy = m.side < 0 ? [F.gx, F.gy] : [F.gxr, F.gyr];
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const x = -w / 2 + 8 + (i + .5) * px, y = -h / 2 + 8 + (j + .5) * py;
+    const nx = (i - (cols - 1) / 2) / ((cols - 1) / 2), ny = (j - (rows - 1) / 2) / ((rows - 1) / 2);
+    let b = eyePattern(nx, ny, m, 0, 0) * lit;
+    if (a < .35) b = (Math.sin(now * 2 + i * .8 + j * .6 + m.ph) > .93) * .5;      // idle: a few lamps flicker
+    dot(c, x, y, rad, [18, 46, 56], 1);
+    if (b > .03) lamp(c, x, y, rad, col, b);
+  }
+  glowStroke(c, w, h, col, lit * .5, 8);
+};
+DRAW.mouth = (c, w, h, m, a) => {
+  const lit = smooth((a - .35) * 1.6), n = 15, col = F.col;
+  c.fillStyle = "#06090c"; rr(c, -w / 2, -h / 2, w, h, 10); c.fill();
+  c.strokeStyle = "#2c353d"; c.lineWidth = 2; c.stroke();
+  const span = (w - 36) / 2 * lerp(1, F.wide, lit), vert = h / 2 - 12;
+  for (let i = 0; i < n; i++) {
+    const e = (i / (n - 1)) * 2 - 1, x = e * span;
+    const mid = (1 - e * e) * .5 * F.curve * lit;                // a smile hangs low in the middle
+    const op = (F.base + F.open) * lit * (1 - e * e * .35);
+    const yt = (mid * 2.2 - op * .5) * vert * 1.3, yb = (mid * 2.2 + op * .5) * vert * 1.3;
+    if (lit < .35) {
+      const on = (Math.sin(now * 4 - i * .5) > .6) * .7;
+      dot(c, x, 0, 4, [18, 46, 56], 1); lamp(c, x, 0, 4, col, on);
+      continue;
+    }
+    dot(c, x, yt, 4.3, [18, 46, 56], 1); dot(c, x, yb, 4.3, [18, 46, 56], 1);
+    lamp(c, x, yt, 4.3, col, lit); lamp(c, x, yb, 4.3, col, lit);
+    if (op > .35) {                                               // inside of the mouth
+      const mid2 = (yt + yb) / 2; dot(c, x, mid2, 2.4, col, .25 * lit);
+    }
+  }
+  glowStroke(c, w, h, col, lit * .4, 10);
+};
+const ECG = [0, 0, 0, -1, 0, 1, 0, 0, -2, -4, 3, 2, 0, 0, 0, 0, -1, -1, 0, 0, 0, 0, 0, 0];
+DRAW.screen = (c, w, h, m, a) => {
+  c.fillStyle = "#04070a"; rr(c, -w / 2, -h / 2, w, h, 6); c.fill();
+  c.strokeStyle = "#2c353d"; c.lineWidth = 2; c.stroke();
+  const cols = 24, rows = 10, px = (w - 12) / cols, py = (h - 12) / rows, rad = Math.min(px, py) * .38, col = F.col;
+  const lit = smooth((a - .4) * 2);
+  const grid = (x, y) => 0;
+  const px_ = new Float32Array(cols * rows);
+  const set = (x, y, v = 1) => { x |= 0; y |= 0; if (x >= 0 && x < cols && y >= 0 && y < rows) px_[y * cols + x] = Math.max(px_[y * cols + x], v); };
+  if (lit < .5 && state === "idle") {                              // the board's heartbeat
+    const head = (now * 14) % cols | 0;
+    for (let x = 0; x < cols; x++) {
+      const d = (head - x + cols) % cols; if (d > 8) continue;
+      set(x, 5 + ECG[(x + cols) % ECG.length] * .9, 1 - d / 9);
+    }
+  } else if (state === "listening") {
+    for (let x = 1; x < cols - 1; x += 2) { const hh = 1 + (Math.abs(Math.sin(now * 5 + x * 1.7)) * 7 | 0); for (let y = 0; y < hh; y++) { set(x, 9 - y); } }
+  } else {                                                          // a small copy of the face
+    const gx = Math.round(F.gx * 1.2), e = F.eye;
+    for (const cxm of [6, 16]) {
+      if (e === 1) { set(cxm - 1 + gx, 4); set(cxm + gx, 3); set(cxm + 1 + gx, 3); set(cxm + 2 + gx, 4); }
+      else if (F.blink > .5) { set(cxm + gx, 3); set(cxm + 1 + gx, 3); }
+      else { const s = e === 2 ? 3 : 2; for (let y = 0; y < s + 1; y++) for (let x = 0; x < 2; x++) set(cxm + x + gx, 2 + y); }
+    }
+    if (F.tilt > .3) { set(4, 1, .9); set(5, 1); set(6, 2, .9); set(18, 2, .9); set(19, 1); set(20, 1, .9); }
+    if (F.tilt < -.3) { set(4, 2, .9); set(5, 1); set(6, 1, .9); set(18, 1, .9); set(19, 1); set(20, 2, .9); }
+    if (state === "thinking") { for (let i = 0; i < 3; i++) set(9 + i * 3, 7, .35 + .65 * (Math.sin(now * 5 - i) > 0)); }
+    else {
+      const op = clamp((F.base + F.open) * 2.2);
+      for (let x = 7; x <= 16; x++) {
+        const e2 = (x - 11.5) / 4.75, y = 7 + F.curve * 1.6 * (1 - e2 * e2) - (F.curve < 0 ? 0 : 0);
+        set(x, Math.round(y)); if (op > .3) set(x, Math.round(y + op * 2.2), .9);
+      }
+    }
+  }
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const x = -w / 2 + 6 + (i + .5) * px, y = -h / 2 + 6 + (j + .5) * py, b = px_[j * cols + i];
+    dot(c, x, y, rad, [14, 34, 42], 1);
+    if (b > .02) lamp(c, x, y, rad, col, b);
+  }
+};
+
+// ---------------------------------------------------------------- drawing: placing parts
+const PLATE_LIGHT = [[22, 96, 74], [26, 108, 82], [20, 88, 70], [30, 114, 86]];
+function placePiece(p) {                       // gives position scale and spin for this frame
+  const ea = smooth(p.a), k = p.k;
+  const wob = [Math.sin(now * .9 + p.ph) * p.wob, Math.cos(now * .7 + p.ph * 1.3) * p.wob];
+  return { ea, k, off: [(p.dir[0] * p.far + wob[0]) * k, (p.dir[1] * p.far + wob[1]) * k], rot: p.spin * k + Math.sin(now * .5 + p.ph) * .15 * k };
+}
+function drawPlate(p) {
+  const { ea, off, rot } = placePiece(p);
+  const bc = boardPt(p.mu, p.mv), hc = headPt(p.mu, p.mv), cen = [lerp(bc[0], hc[0], ea), lerp(bc[1], hc[1], ea)];
+  const co = Math.cos(rot), si = Math.sin(rot), c = p.c;
+  const map = (u, v) => {
+    const b = boardPt(u, v), h = headPt(u, v), dx = lerp(b[0], h[0], ea) - cen[0], dy = lerp(b[1], h[1], ea) - cen[1];
+    return [cen[0] + dx * co - dy * si + off[0], cen[1] + dx * si + dy * co + off[1]];
+  };
+  const bil = (s, t) => {
+    const u0 = lerp(c[0][0], c[1][0], s), v0 = lerp(c[0][1], c[1][1], s), u1 = lerp(c[3][0], c[2][0], s), v1 = lerp(c[3][1], c[2][1], s);
+    return map(lerp(u0, u1, t), lerp(v0, v1, t));
+  };
+  const N = 6, Q = [];                                   // the outline, with extra points so a curved edge is smooth
+  for (let i = 0; i < N; i++) Q.push(bil(i / N, 0));
+  for (let i = 0; i < N; i++) Q.push(bil(1, i / N));
+  for (let i = 0; i < N; i++) Q.push(bil(1 - i / N, 1));
+  for (let i = 0; i < N; i++) Q.push(bil(0, 1 - i / N));
+  const outline = () => { cx.beginPath(); Q.forEach(([x, y], i) => i ? cx.lineTo(x, y) : cx.moveTo(x, y)); cx.closePath(); };
+  const base = PLATE_LIGHT[(p.tone * 4) | 0], q0 = Q[0], q2 = Q[2 * N];
+  const g = cx.createLinearGradient(q0[0], q0[1], q2[0], q2[1]);
+  g.addColorStop(0, `rgb(${base[0] + 8},${base[1] + 12},${base[2] + 8})`); g.addColorStop(1, `rgb(${base[0] - 8},${base[1] - 20},${base[2] - 14})`);
+  cx.save(); cx.translate(3, 5); cx.fillStyle = "rgba(0,0,0,.35)"; outline(); cx.fill(); cx.restore();
+  cx.fillStyle = g; outline(); cx.fill();
+  cx.lineJoin = "round"; cx.lineCap = "round";
+  const lines = p.traces.map(tr => tr.map(([s, t]) => bil(s, t)));
+  const path = pts => { cx.beginPath(); pts.forEach(([x, y], i) => i ? cx.lineTo(x, y) : cx.moveTo(x, y)); };
+  cx.strokeStyle = "rgba(220,196,120,.5)"; cx.lineWidth = 2.2;
+  for (const pts of lines) { path(pts); cx.stroke(); }
+  for (const [s, t, r] of p.pads) { const q = bil(s, t); dot(cx, q[0], q[1], r, [226, 200, 120], .55); dot(cx, q[0], q[1], r * .45, [14, 40, 34], .9); }
+  if (p.hole) { const q = bil(p.hole[0], p.hole[1]); dot(cx, q[0], q[1], 14, [205, 170, 80], .9); dot(cx, q[0], q[1], 8, [6, 18, 16], 1); }
+  const pulse = (Math.sin(now * 2.2 + p.ph * 3) * .5 + .5), glow = energy * (.25 + .5 * pulse);   // current running along the traces
+  if (glow > .03) {
+    cx.save(); cx.globalCompositeOperation = "lighter"; cx.strokeStyle = rgba(F.col, glow); cx.lineWidth = 1.6;
+    for (const pts of lines) { path(pts); cx.stroke(); }
+    cx.restore();
+  }
+  cx.strokeStyle = "rgba(2,10,10,.6)"; cx.lineWidth = 1.2; outline(); cx.stroke();
+  if (ea > .3) { cx.save(); cx.globalCompositeOperation = "lighter"; cx.strokeStyle = rgba(F.col, .22 * smooth((ea - .3) / .7)); cx.lineWidth = 1.5; cx.stroke(); cx.restore(); }
+  p.center = [cen[0] + off[0], cen[1] + off[1]];
+}
+function drawMod(m) {
+  const { ea, k, off, rot } = placePiece(m);
+  const b = boardPt(m.u, m.v), h = headPt(m.u, m.v);
+  const x = lerp(b[0], h[0], ea) + off[0], y = lerp(b[1], h[1], ea) + off[1];
+  const w = lerp(m.bw, m.hw, ea), hh = lerp(m.bh, m.hh, ea);
+  cx.save(); cx.translate(x, y); cx.rotate(lerp(m.rot0, m.rot1, ea) + rot);
+  if (m.t !== "silk") { cx.fillStyle = "rgba(0,0,0,.35)"; cx.fillRect(-w / 2 + 2, -hh / 2 + 4, w, hh); }
+  DRAW[m.t](cx, w, hh, m, ea, k);
+  cx.restore();
+  m.center = [x, y];
+}
+
+// ---------------------------------------------------------------- effects
+const parts = [];
+function boom(x, y) {
+  const col = [[255, 210, 90], [255, 110, 160], [110, 230, 255], [160, 255, 140]][Math.random() * 4 | 0];
+  for (let i = 0; i < 46; i++) { const a = Math.random() * 6.28, s = 90 + Math.random() * 260; parts.push({ k: "spark", x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1.1, max: 1.1, col, g: 170 }); }
+}
+function heart(c, x, y, s) {
+  c.beginPath(); c.moveTo(x, y + s * .35);
+  c.bezierCurveTo(x - s, y - s * .3, x - s * .5, y - s, x, y - s * .45);
+  c.bezierCurveTo(x + s * .5, y - s, x + s, y - s * .3, x, y + s * .35); c.fill();
+}
+let fxNow = 0, fxUntil = 0, fxTick = 0, glitchUntil = 0;
+function stepFx(dt) {
+  if (now < fxUntil) {
+    fxTick -= dt;
+    if (fxTick <= 0) {
+      if (fxNow === 1) { boom(960 + (Math.random() - .5) * 700, 140 + Math.random() * 300); fxTick = .3 + Math.random() * .25; }
+      else if (fxNow === 2) { parts.push({ k: "heart", x: 960 + (Math.random() - .5) * 520, y: 760 + Math.random() * 120, vx: (Math.random() - .5) * 40, vy: -90 - Math.random() * 80, life: 2.4, max: 2.4, s: 14 + Math.random() * 22 }); fxTick = .12; }
+      else if (fxNow === 3) { parts.push({ k: "star", x: 960 + (Math.random() - .5) * 760, y: 200 + Math.random() * 640, vx: 0, vy: 0, life: .9, max: .9, s: 8 + Math.random() * 18 }); fxTick = .05; }
+    }
+  }
+  for (const p of parts) { p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.g) p.vy += p.g * dt; }
+  for (let i = parts.length - 1; i >= 0; i--) if (parts[i].life <= 0) parts.splice(i, 1);
+}
+function drawFx() {
+  cx.save(); cx.globalCompositeOperation = "lighter";
+  for (const p of parts) {
+    const t = clamp(p.life / p.max);
+    if (p.k === "spark") { cx.strokeStyle = rgba(p.col, t); cx.lineWidth = 2.5; cx.beginPath(); cx.moveTo(p.x, p.y); cx.lineTo(p.x - p.vx * .035, p.y - p.vy * .035); cx.stroke(); }
+    else if (p.k === "heart") { cx.fillStyle = `rgba(255,90,140,${Math.min(1, t * 1.6) * .85})`; heart(cx, p.x, p.y, p.s); }
+    else if (p.k === "star") {
+      const s = p.s * Math.sin(t * Math.PI); cx.fillStyle = `rgba(255,248,200,${t})`;
+      cx.beginPath(); cx.moveTo(p.x, p.y - s); cx.lineTo(p.x + s * .18, p.y - s * .18); cx.lineTo(p.x + s, p.y); cx.lineTo(p.x + s * .18, p.y + s * .18);
+      cx.lineTo(p.x, p.y + s); cx.lineTo(p.x - s * .18, p.y + s * .18); cx.lineTo(p.x - s, p.y); cx.lineTo(p.x - s * .18, p.y - s * .18); cx.closePath(); cx.fill();
+    }
+  }
+  cx.restore();
+}
+function lightning(x0, y0, x1, y1, col, a) {
+  const n = 7, dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+  cx.beginPath(); cx.moveTo(x0, y0);
+  for (let i = 1; i < n; i++) { const j = (Math.random() - .5) * Math.min(40, len * .35); cx.lineTo(x0 + dx * i / n + nx * j, y0 + dy * i / n + ny * j); }
+  cx.lineTo(x1, y1);
+  cx.strokeStyle = rgba(col, a * .35); cx.lineWidth = 5; cx.stroke();
+  cx.strokeStyle = rgba([230, 250, 255], a); cx.lineWidth = 1.2; cx.stroke();
+}
+
+// ---------------------------------------------------------------- frame
+let now = 0, last = 0, energy = 0, activity = 0;
+let nextBlink = 2, gazeAt = 0, gazeTo = [0, 0];
+function update(dt) {
+  // each part follows the target for the state, after its own small delay
+  let moved = 0;
+  for (const p of pieces) {
+    if (now - target.at < p.delay && !snapping) continue;
+    const da = (target.a - p.a) * (1 - Math.exp(-dt * p.ra)), dk = (target.k - p.k) * (1 - Math.exp(-dt * p.rk));
+    p.a += da; p.k += dk; moved += Math.abs(da) + Math.abs(dk);
+  }
+  activity = lerp(activity, moved / pieces.length * 60, 1 - Math.exp(-dt * 6));
+
+  // the speech that is playing
+  const t = clock();
+  let seg = null;
+  for (const s of segs) if (t >= s.t0 - .02 && t < s.t1) { seg = s; break; }
+  while (segs.length && segs[0].t1 < t - 2) segs.shift();
+  let moodId = F.mood, open = 0;
+  if (seg) {
+    moodId = seg.mood;
+    const i = Math.min(seg.levels.length - 1, Math.max(0, ((t - seg.t0) * 20) | 0));
+    open = [0, .28, .62, 1][seg.levels[i] || 0];
+    if (!seg.fxDone) { seg.fxDone = true; if (seg.fx) { fxNow = seg.fx; fxUntil = now + (seg.t1 - seg.t0) + .6; fxTick = 0; if (seg.fx === 4) glitchUntil = now + 1.4; } }
+    lastActive = now;
+  } else if (state === "talking" && t > queueEnd + .15) {
+    setState("ready"); stateAt = now;
+  }
+  if (state === "ready" && now - stateAt > 3 && F.mood !== 0 && !seg) F.mood = 0;
+  if (seg) F.mood = moodId;
+  F.open = lerp(F.open, open, 1 - Math.exp(-dt * 22));
+  F.level = lerp(F.level, open, 1 - Math.exp(-dt * 14));
+  if (IDLE_AFTER > 0 && (state === "ready") && now - lastActive > IDLE_AFTER) setState("idle");
+  if (state === "thinking" && now - stateAt > 90) setState("ready");
+
+  // the face follows the mood
+  const M = MOODS[F.mood] || MOODS[0], e = 1 - Math.exp(-dt * 7);
+  const tc = hex(M.col);
+  for (let i = 0; i < 3; i++) F.col[i] = lerp(F.col[i], tc[i], e);
+  F.curve = lerp(F.curve, M.curve, e); F.tilt = lerp(F.tilt, M.tilt, e);
+  F.base = lerp(F.base, M.open, e); F.wide = lerp(F.wide, M.wide, e);
+  F.eye = M.eye; F.ring = lerp(F.ring, F.mood === 4 ? 1 : 0, e);
+  // eyes: they wander, blink, and circle in opposite directions when thinking
+  if (now > gazeAt) { gazeAt = now + 1.2 + Math.random() * 2.8; gazeTo = [(Math.random() - .5) * 1.3, (Math.random() - .5) * .8]; }
+  let tx = gazeTo[0], ty = gazeTo[1], txr = tx, tyr = ty;
+  if (state === "listening") { tx = txr = 0; ty = tyr = -.1; }
+  if (F.mood === 5 || state === "thinking") {
+    const a = now * 2.6; tx = Math.cos(a) * .9; ty = Math.sin(a) * .7; txr = Math.cos(-a) * .9; tyr = Math.sin(-a) * .7;
+  } else if (F.mood === 4) { tx = txr = 0; ty = tyr = 0; }
+  const ge = 1 - Math.exp(-dt * (F.mood === 5 || state === "thinking" ? 14 : 8));
+  F.gx = lerp(F.gx, tx, ge); F.gy = lerp(F.gy, ty, ge); F.gxr = lerp(F.gxr, txr, ge); F.gyr = lerp(F.gyr, tyr, ge);
+  if (now > nextBlink) { F.blinkAt = now; nextBlink = now + 2 + Math.random() * 4; }
+  F.blink = F.blinkAt && now - F.blinkAt < .16 ? Math.sin((now - F.blinkAt) / .16 * Math.PI) : 0;
+  energy = lerp(energy, state === "idle" ? .55 : state === "thinking" ? 1 : .4 + F.level * .6, 1 - Math.exp(-dt * 3));
+  stepFx(dt);
+}
+
+function background() {
+  cx.setTransform(1, 0, 0, 1, 0, 0);
+  cx.fillStyle = "#050b14"; cx.fillRect(0, 0, cv.width, cv.height);
+  cx.setTransform(sc, 0, 0, sc, ox, oy);
+  const g = cx.createRadialGradient(960, 540, 60, 960, 540, 900); g.addColorStop(0, rgba(F.col, .08 + F.level * .06)); g.addColorStop(.5, "rgba(10,30,50,.18)"); g.addColorStop(1, "rgba(0,0,0,0)");
+  cx.fillStyle = g; cx.fillRect(-ox / sc, -oy / sc, cv.width / sc, cv.height / sc);
+  cx.strokeStyle = "rgba(90,160,200,.06)"; cx.lineWidth = 1; cx.beginPath();
+  for (let x = 0; x <= W; x += 60) { cx.moveTo(x, 0); cx.lineTo(x, H); }
+  for (let y = 0; y <= H; y += 60) { cx.moveTo(0, y); cx.lineTo(W, y); }
+  cx.stroke();
+}
+
+function listeningWaves() {
+  const k = pieces[0].k;      // fades in as the parts scatter
+  const al = smooth((k - .4) * 1.7) * (state === "listening" ? 1 : 0);
+  if (al < .02) return;
+  cx.save(); cx.globalCompositeOperation = "lighter"; cx.lineWidth = 2.5;
+  for (let l = 0; l < 4; l++) {
+    const y0 = 440 + l * 110 + (l % 2) * 20, amp = 10 + 40 * (.5 + .5 * Math.sin(now * 2.3 + l * 1.7));
+    cx.strokeStyle = `rgba(255,${190 + l * 12},80,${al * (.5 - l * .06)})`;
+    cx.beginPath();
+    for (let x = 80; x <= W - 80; x += 8) {
+      const env = Math.sin((x - 80) / (W - 160) * Math.PI), y = y0 + Math.sin(x * .02 + now * 6 + l) * amp * env * Math.sin(x * .007 + now * 1.3 + l * 2);
+      x === 80 ? cx.moveTo(x, y) : cx.lineTo(x, y);
+    }
+    cx.stroke();
+  }
+  cx.restore();
+  // a small card, top right, like the picture's
+  cx.save(); cx.globalAlpha = al;
+  cx.fillStyle = "rgba(8,24,36,.85)"; rr(cx, W - 380, 70, 300, 56, 10); cx.fill();
+  cx.strokeStyle = rgba(F.col, .7); cx.lineWidth = 1.5; cx.stroke();
+  cx.fillStyle = "#bff6ff"; cx.font = "20px monospace"; cx.textAlign = "left"; cx.textBaseline = "middle"; cx.fillText("LISTENING…", W - 280, 98);
+  for (let i = 0; i < 10; i++) { const h = 4 + Math.abs(Math.sin(now * 7 + i * 1.3)) * 22; cx.fillStyle = "#ffcf5a"; cx.fillRect(W - 362 + i * 8, 98 - h / 2, 4, h); }
+  cx.restore();
+}
+
+function sparks() {
+  const s = clamp(activity * .9) + (state === "thinking" ? .35 : 0) + (state === "listening" ? .12 : 0);
+  if (s < .04) return;
+  cx.save(); cx.globalCompositeOperation = "lighter";
+  const n = Math.min(12, (s * 14) | 0) + (Math.random() < s ? 1 : 0);
+  for (let i = 0; i < n; i++) {
+    const a = pieces[(Math.random() * pieces.length) | 0], b = pieces[(Math.random() * pieces.length) | 0];
+    if (!a.center || !b.center) continue;
+    if (Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]) > 260) continue;
+    lightning(a.center[0], a.center[1], b.center[0], b.center[1], state === "thinking" ? [190, 150, 255] : [90, 210, 255], clamp(s * .9));
+  }
+  cx.restore();
+}
+
+function hud() {
+  if (!HUD) return;
+  cx.save(); cx.font = "22px monospace"; cx.textBaseline = "middle";
+  const label = !conn ? "NO SIGNAL · WAITING FOR THE FACEY64 SERVER" : { idle: "STANDBY", listening: "LISTENING", thinking: "PROCESSING", talking: "TALKING", ready: "ONLINE" }[state];
+  const col = !conn ? [255, 110, 90] : state === "idle" ? [120, 160, 190] : F.col;
+  lamp(cx, 70, H - 56, 7, col, .6 + .4 * Math.sin(now * 3));
+  cx.fillStyle = rgba(col, .85); cx.textAlign = "left"; cx.fillText(label, 92, H - 56);
+  if (who && conn) { cx.textAlign = "right"; cx.fillStyle = "rgba(170,200,220,.6)"; cx.fillText(who.toUpperCase(), W - 70, H - 56); }
+  if (soundLocked || (!audio && Q.get("mute") !== "1" && conn)) { cx.textAlign = "center"; cx.fillStyle = "rgba(255,210,120,.8)"; cx.fillText("PRESS ANY KEY FOR SOUND", W / 2, H - 56); }
+  cx.restore();
+}
+
+function glitchPass() {
+  if (now > glitchUntil) return;
+  const strength = clamp((glitchUntil - now) / 1.4), cw = cv.width, ch = cv.height;
+  const copy = glitchPass.tmp || (glitchPass.tmp = document.createElement("canvas"));
+  copy.width = cw; copy.height = ch; copy.getContext("2d").drawImage(cv, 0, 0);
+  cx.setTransform(1, 0, 0, 1, 0, 0);
+  for (let i = 0; i < 9 * strength + 2; i++) {
+    const y = Math.random() * ch, hh = 6 + Math.random() * 50, dx = (Math.random() - .5) * 160 * strength;
+    cx.drawImage(copy, 0, y, cw, hh, dx, y, cw, hh);
+  }
+  cx.globalCompositeOperation = "lighter"; cx.globalAlpha = .35 * strength;
+  cx.drawImage(copy, 6 * strength, 0); cx.globalAlpha = 1; cx.globalCompositeOperation = "source-over";
+}
+
+let snapping = false;
+function frame(ts) {
+  const t = ts / 1000, dt = Math.min(.05, t - last || .016); last = t; now = t;
+  if (debugClock !== null) now = debugClock;
+  pollPad(); checkAudio();
+  update(dt);
+  background();
+  for (const p of plates) drawPlate(p);
+  for (const m of mods) drawMod(m);
+  sparks(); listeningWaves(); drawFx(); hud();
+  glitchPass();
+  requestAnimationFrame(frame);
+}
+
+// a way to drive it from a test or the console: facey.show("listening"), facey.mood(1), facey.say(...)
+let debugClock = null;
+window.facey = {
+  show(s, instant) { setState(s); if (instant) { snapping = true; update(.016); for (const p of pieces) { p.a = target.a; p.k = target.k; } snapping = false; } },
+  mood(i) { F.mood = i; for (const s of segs) s.mood = i; },
+  level(v) { F.open = v; },
+  fx(n) { fxNow = n; fxUntil = now + 3; fxTick = 0; if (n === 4) glitchUntil = now + 1.4; },
+  clock(v) { debugClock = v; },
+  get state() { return state; },
+};
+requestAnimationFrame(ts => { last = ts / 1000; frame(ts); });
+connect();
+</script>
+</body>
+</html>

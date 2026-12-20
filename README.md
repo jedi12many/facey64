@@ -92,6 +92,25 @@ for tears. Their places are listed in `tools/mkface.py`. The original face is st
 `x` swaps between the two, and a character picks its own with `# face: robot` (Bit does; the
 default is `classic`). The colours follow the theme (`c`) and the mood.
 
+## The mini PC's own screen
+
+The face also runs on the mini PC itself, as a web page: a board of parts (chips, LEDs, a
+screen, traces) that sits at rest, shatters when it hears you (the wake word, or space), drifts
+in a swarm while it listens and works, and comes together as a face that talks, with its eyes,
+mouth, forehead screen and ears moving to the mood, the effects (fireworks, hearts, sparkles,
+glitch) and the character's name below. The page plays the speech through the mini PC's
+speakers. It gets exactly what the C64 gets, so both can run at once.
+
+    bot screen        # opens it full screen (Alt+F4 closes it)
+
+or open `http://127.0.0.1:6465/` in any browser. Space (or a click, or the A or B button of a gamepad)
+starts and stops talking, `p` is the next character, `f` is full screen. `?idle=SECONDS` in the
+address sets how long the face stays up before it folds back into a board (90; 0 is never), `?hud=0`
+hides the text at the bottom. To use only the screen, set `AUTOLAUNCH=0` so that the server does not start the C64 program.
+The page cannot play tunes, so those still go to the C64 (see below). Settings: `SCREEN=0` turns
+it off, `SCREEN_PORT` (6465), and `SCREEN_HOST=0.0.0.0` to open it from another device on your LAN
+(there is no authentication, as with port 6464).
+
 ## Day to day
 
 | Command | Does |
@@ -100,6 +119,7 @@ default is `classic`). The colours follow the theme (`c`) and the mood.
 | `bot logs` | what it heard and said |
 | `bot run` | run in this terminal, so you can type to it |
 | `bot launch` | (re)start the program on the C64 |
+| `bot screen` | open the face on the mini PC's screen |
 | `bot config` | edit settings, then `bot restart` |
 | `bot update` | pull the latest and restart |
 
@@ -128,7 +148,7 @@ After three quiet minutes it dozes off.
 `~/.facey64/config`, one `NAME=value` a line: `PERSONA` (tenant,
 monty), `PIPER_MODEL`, `PITCH`, `LOCATION`, `MIC`, `WHISPER_MODEL`,
 `TENANT_MODEL`, `WEB=0`, `AUTOLAUNCH=0`, `C64U_IP`,
-`STYLE`. Add `_NAME` to a voice setting
+`STYLE`, `SCREEN`, `SCREEN_PORT`, `SCREEN_HOST`. Add `_NAME` to a voice setting
 for one character only, such as `PITCH_MONTY=1.12`.
 
 ## SID music
@@ -208,10 +228,10 @@ thinking; effects: fireworks hearts sparkle glitch). `/persona monty` and
 ## Code
 
 - `shard/` C64 program; `dist/face.prg` is the built copy
-- `server/` mini PC code
+- `server/` mini PC code; `screen/index.html` is the face for the mini PC's screen
 - `protocol.md` message format
 
-The server has no authentication: allow port 6464 on your LAN only.
+The server has no authentication: allow port 6464 (and 6465, if you open the screen page from other devices) on your LAN only.
 
 ## Building the C64 program
 

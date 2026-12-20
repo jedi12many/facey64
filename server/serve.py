@@ -34,6 +34,7 @@ import music
 from brain import MODEL, Brain, load_key
 from ears import Ears
 from launch import launch
+from screen import Screens
 
 RATE = 8000
 MAX_BYTES = RATE * 60
@@ -196,6 +197,19 @@ def main() -> None:
         client = None
         interactive = sys.stdin.isatty()
         watch_stdin = True
+        screens = Screens()             # pages on the mini PC's own screen (screen.py)
+        if os.environ.get("SCREEN", "1") != "0":
+            screens.serve()
+
+        def faces() -> bool:
+            return bool(client or screens.count())
+
+        def emit(data: bytes) -> None:
+            """Send to every open screen page, then to the C64. Only a failure
+            of the C64 raises, so that its caller can let it go."""
+            screens.broadcast(data)
+            if client:
+                client.sendall(data)
 
         def start_c64() -> None:
             try:
@@ -241,13 +255,11 @@ def main() -> None:
 
         def show_who() -> None:
             """Tell facey which character is active, for its screen."""
-            if not client:
-                return
             name = "".join(c if " " <= c < "\x7f" else "?"
                            for c in (os.environ.get("PERSONA") or "tenant"))[:20]
             try:
                 face = 2 if characters.face(os.environ.get("PERSONA") or "tenant") == "robot" else 1
-                client.sendall(b"AC" + bytes([len(name)]) + name.encode("ascii") + bytes([face]))
+                emit(b"AC" + bytes([len(name)]) + name.encode("ascii") + bytes([face]))
             except OSError:
                 pass
 
@@ -322,11 +334,11 @@ def main() -> None:
                 ears.cancel()
 
         def send(mood: int, pcm: bytes, more: bool = False, fx: int = 0) -> None:
-            if not client:
-                print("no c64 connected")
+            if not faces():
+                print("no face connected")
                 return
             try:
-                client.sendall(message(pcm, mood, more, fx))
+                emit(message(pcm, mood, more, fx))
                 print(f"sent {len(pcm[:MAX_BYTES])} bytes")
             except OSError:
                 print("c64 went away")
@@ -344,7 +356,8 @@ def main() -> None:
                 for mood, fx, pcm in perform(line, brain, heard):
                     seconds += min(len(pcm), MAX_BYTES) / RATE
                     # a key from the c64 means the listener is cutting in
-                    if client and select.select([client], [], [], 0)[0]:
+                    if select.select(([client] if client else []) + [screens.keys_r],
+                                     [], [], 0)[0]:
                         break
                     send(mood, pcm if more else LEAD + pcm, more, fx)
                     if (brain and brain.plays and brain.plays[-1] != "STOP" and not job
@@ -413,14 +426,51 @@ def main() -> None:
                 return False
             return True
 
+        def do_keys(keys: bytes) -> None:
+            """What the C64 or a screen page asked for, one letter at a time."""
+            nonlocal ahead
+            for k in (keys[i:i + 1] for i in range(len(keys))):
+                try:
+                    if k == NEXT:
+                        switch()
+                    elif k == ANOTHER:      # the button for a different tune
+                        respond("Play something else.", heard=True)
+                    elif k == ENDED:        # the tune ran out: on to the next
+                        if following and ahead:
+                            path, job = ahead
+                            ahead = None
+                            print("the tune ended; on to the next")
+                            send_tune(path, job)
+                    elif not ears:
+                        if k == DONE:
+                            send(0, b"")
+                    elif k == TALK:
+                        ears.start()
+                        print("\nlistening...")
+                    elif k == DONE and ears.hands_free:
+                        ears.finish()       # the wake word began it; the answer follows
+                    elif k == DONE:
+                        began = time.monotonic()
+                        heard = ears.stop()
+                        print(f"transcribed in {time.monotonic() - began:.1f}s")
+                        print(f"heard> {heard}")
+                        if heard:
+                            respond(heard, heard=True)
+                        else:
+                            send(0, b"")
+                except Exception as e:
+                    print(f"mic error: {e}")
+                    send(0, b"")
+
         if os.environ.get("C64U_IP") and os.environ.get("AUTOLAUNCH", "1") != "0":
             start_c64()
         else:
             print("start face.prg on the C64")
 
+        show_who()                      # so that a page that opens knows who is here
         print(prompt, end="", flush=True)
         while True:
-            watch = [server] + ([client] if client else [])
+            watch = [server, screens.keys_r] + ([client] if client else [])
             if ears and ears.wake:
                 watch.append(ears)
             if watch_stdin:
@@ -432,10 +482,10 @@ def main() -> None:
 
             if ears in ready:           # the wake word was heard
                 for kind, text in ears.events():
-                    if not client:
+                    if not faces():
                         continue
                     try:
-                        client.sendall(b"AL" + (b"\x01" if kind == "listening" else b"\x00"))
+                        emit(b"AL" + (b"\x01" if kind == "listening" else b"\x00"))
                     except OSError:
                         drop()
                         continue
@@ -444,6 +494,10 @@ def main() -> None:
                             respond(text, heard=True)
                         else:
                             send(0, b"")
+                print(prompt, end="", flush=True)
+
+            if screens.keys_r in ready:     # a page on the mini PC's screen
+                do_keys(screens.keys())
                 print(prompt, end="", flush=True)
 
             if server in ready:         # new or restarted c64
@@ -462,38 +516,7 @@ def main() -> None:
                 if not keys:
                     print("\nc64 disconnected")
                     drop()
-                for k in (keys[i:i + 1] for i in range(len(keys))):
-                    try:
-                        if k == NEXT:
-                            switch()
-                        elif k == ANOTHER:      # the button for a different tune
-                            respond("Play something else.", heard=True)
-                        elif k == ENDED:        # the tune ran out: on to the next
-                            if following and ahead:
-                                path, job = ahead
-                                ahead = None
-                                print("the tune ended; on to the next")
-                                send_tune(path, job)
-                        elif not ears:
-                            if k == DONE:
-                                send(0, b"")
-                        elif k == TALK:
-                            ears.start()
-                            print("\nlistening...")
-                        elif k == DONE and ears.hands_free:
-                            ears.finish()       # the wake word began it; the answer follows
-                        elif k == DONE:
-                            began = time.monotonic()
-                            heard = ears.stop()
-                            print(f"transcribed in {time.monotonic() - began:.1f}s")
-                            print(f"heard> {heard}")
-                            if heard:
-                                respond(heard, heard=True)
-                            else:
-                                send(0, b"")
-                    except Exception as e:
-                        print(f"mic error: {e}")
-                        send(0, b"")
+                do_keys(keys)
                 print(prompt, end="", flush=True)
 
             if sys.stdin in ready:
