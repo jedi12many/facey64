@@ -130,7 +130,10 @@ def voices() -> list:
 # ---- the library
 def library() -> dict:
     files = music.library()
-    return {"root": str(music.local_root()), "count": len(files), "files": files[:6000]}
+    cut = len(music.LOCAL)
+    return {"root": str(music.local_root()), "count": len(files), "files": files[:6000],
+            "fav": [p[cut:] for p in music.favourites() if music.is_local(p)],
+            "dis": [p[cut:] for p in music.dislikes() if music.is_local(p)]}
 
 
 # ---- the log
@@ -180,6 +183,13 @@ def handle(method: str, raw: str, body: bytes, screens) -> tuple[int, object]:
         if data["action"] == "play" and (not music.is_local(arg) or arg[len(music.LOCAL):] not in music.library()):
             return 400, {"error": "not in the library"}
         screens.control(data["action"], arg)
+        return 200, {"ok": True}
+
+    if method == "POST" and where == "rate" and data.get("action") in ("up", "down"):
+        path = str(data.get("path", ""))
+        if "\t" in path or "\n" in path:
+            return 400, {"error": "bad path"}
+        screens.control("rate", f"{data['action']}\t{path}")
         return 200, {"ok": True}
 
     if where == "settings":

@@ -128,7 +128,7 @@ running (it still plays SID tunes); `bot launch` can reload it.
 
 The app is at `http://localhost:6465/app` on the mini PC (`bot app` opens it):
 - **Face**: the face itself, in the app (the same page `bot screen` shows full screen). Click it to talk, or press space. It stays loaded while you use the other tabs.
-- **Status**: who has the face, switch character, what is playing (stop, another), type a line for him to
+- **Status**: who has the face, switch character, what is playing (👍 favourites it, 👎 means he never offers it again and plays something else; the same thumb again undoes it; badges show whether it is a favourite or disliked and how often he has played it before; stop, another), type a line for him to
   speak, system status (model, mic, whether the API key and the Ultimate password are set), the server log, restart.
 - **Settings**: every setting as a form, a file editor for the rest. Comments and lines it does not know
   stay as they are. Most settings need a restart ("Save and restart" does it when the server runs as a service).

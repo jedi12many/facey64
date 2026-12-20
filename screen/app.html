@@ -36,6 +36,9 @@
   .note { color:var(--warn); font-size:13px; } .ok { color:var(--acc); }
   #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#0f3a2c; border:1px solid var(--acc); padding:9px 18px; border-radius:8px; opacity:0; transition:opacity .25s; pointer-events:none; z-index:5; }
   #toast.on { opacity:1; } #toast.bad { background:#3a1612; border-color:var(--bad); }
+  .badge { font-size:12px; padding:2px 10px; border-radius:999px; border:1px solid var(--line); color:var(--dim); }
+  .badge.fav { color:var(--acc); border-color:var(--acc); } .badge.dis { color:var(--bad); border-color:#6b2c25; }
+  #up.on { background:#0f5a43; border-color:var(--acc); } #down.on { background:#5a1f19; border-color:var(--bad); }
   .lib { max-height:420px; overflow:auto; } .song { display:flex; justify-content:space-between; gap:10px; padding:5px 4px; border-bottom:1px solid #102233; }
   .song span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .song button { flex:none; }
   details summary { cursor:pointer; padding:6px 4px; color:var(--ink); } details summary:hover { color:var(--acc); }
@@ -74,7 +77,9 @@
 
   <h2>Playing</h2>
   <div class="card">
-    <div class="row"><div id="now" style="flex:1">Nothing</div>
+    <div class="row"><div style="flex:1;min-width:220px"><div id="now">Nothing</div><div id="nowbadges" class="row" style="gap:8px;margin-top:6px"></div></div>
+      <button class="b" id="up" title="Favourite it (again to undo)" style="font-size:18px;padding:5px 14px">👍</button>
+      <button class="b" id="down" title="Never offer it again, and play something else (again to undo)" style="font-size:18px;padding:5px 14px">👎</button>
       <button class="b" id="next">Another</button><button class="b danger" id="stop">Stop</button></div>
   </div>
 
@@ -178,6 +183,7 @@ async function refresh() {
   $("s-screen").textContent = (S.face === "screen" ? "Has the face. " : "Music box. ") + (S.screens ? S.screens + " page" + (S.screens > 1 ? "s" : "") + " open." : "No page open: bot screen");
   $("chars").innerHTML = S.characters.map(n => `<button class="chip${n === S.persona ? " on" : ""}" data-n="${esc(n)}">${esc(n)}</button>`).join("");
   $("now").innerHTML = S.now ? `♪ ${esc(S.now)} <span style="color:var(--dim)">on the ${S.now_where === "screen" ? "screen" : "C64"}</span>` : '<span style="color:var(--dim)">Nothing</span>';
+  renderNow();
   $("sys").innerHTML = [
     ["Brain", S.brain ? `<span class="ok">${esc(S.brain)}</span>` : '<span class="note">no API key: lines are spoken as typed</span>'],
     ["Microphone", S.mic ? "ready" + (S.wake ? ", wake word on" : "") : '<span class="note">off</span>'],
@@ -190,6 +196,23 @@ async function refresh() {
 }
 $("chars").onclick = e => { const n = e.target.dataset.n; if (n) post("persona", { name: n }).then(() => { toast("Switching to " + n); setTimeout(refresh, 700); }); };
 for (const f of ["c64", "screen"]) $("f-" + f).onclick = () => post("face", { face: f }).then(() => { toast("The face goes to the " + (f === "c64" ? "C64" : "mini PC screen")); setTimeout(refresh, 500); });
+function ago(t) {
+  const days = Math.floor((Date.now() / 1000 - t) / 86400);
+  return days <= 0 ? "earlier today" : days === 1 ? "yesterday" : days < 60 ? days + " days ago" : new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+function renderNow() {
+  const st = S && S.standing, b = [];
+  if (st) {
+    if (st.favourite) b.push('<span class="badge fav">★ in your favourites</span>');
+    if (st.disliked) b.push('<span class="badge dis">👎 disliked</span>');
+    b.push(st.plays ? `<span class="badge">played before: ${st.plays} time${st.plays > 1 ? "s" : ""}, last ${ago(st.last)}</span>` : '<span class="badge">first time he has played it</span>');
+  }
+  $("nowbadges").innerHTML = b.join("");
+  $("up").classList.toggle("on", !!(st && st.favourite)); $("down").classList.toggle("on", !!(st && st.disliked));
+  $("up").disabled = $("down").disabled = !st;
+}
+const rate = a => S && S.now_path && post("rate", { action: a, path: S.now_path }).then(() => setTimeout(refresh, 400));
+$("up").onclick = () => rate("up"); $("down").onclick = () => rate("down");
 $("stop").onclick = () => post("music", { action: "stop" }).then(() => setTimeout(refresh, 500));
 $("next").onclick = () => post("music", { action: "next" }).then(() => toast("Asking for another"));
 $("sayb").onclick = () => { const t = $("say").value.trim(); if (t) post("say", { text: t }); };
@@ -282,7 +305,8 @@ function renderLib() {
   const hits = LIB.files.filter(f => words.every(w => f.toLowerCase().includes(w)));
   $("libcount").textContent = hits.length + " of " + LIB.count + " songs";
   $("libnote").textContent = LIB.count > LIB.files.length ? "Only the first " + LIB.files.length + " are listed; search narrows them." : (LIB.count ? "" : "No songs found. Put music in " + LIB.root + " (mp3, flac, ogg, opus, wav, m4a, aac).");
-  const rows = hits.slice(0, 300).map(f => `<div class="song"><span title="${esc(f)}">${esc(f.replace(/\.[^.]+$/, ""))}</span><button class="b" data-f="${esc(f)}">Play</button></div>`);
+  const fav = new Set(LIB.fav), dis = new Set(LIB.dis);
+  const rows = hits.slice(0, 300).map(f => `<div class="song"><span title="${esc(f)}">${fav.has(f) ? "★ " : ""}${dis.has(f) ? "👎 " : ""}${esc(f.replace(/\.[^.]+$/, ""))}</span><button class="b" data-f="${esc(f)}">Play</button></div>`);
   $("libbox").innerHTML = rows.join("") || '<span style="color:var(--dim)">nothing</span>' + (hits.length > 300 ? "" : "");
 }
 $("libq").oninput = () => LIB && renderLib();

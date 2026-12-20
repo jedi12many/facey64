@@ -37,8 +37,11 @@ from config import HOME
 
 INDEX = HOME / "sids.txt"               # one path a line
 FAVOURITES = HOME / "favourites.txt"    # one path a line
+DISLIKES = HOME / "dislikes.txt"        # one path a line: never offered or picked again
+PLAYS = HOME / "plays.json"             # path -> [times played, when last (seconds since 1970)]
 MAX_FILES, MAX_DEPTH, MAX_SECONDS = 40000, 8, 600
 NOW = ""                                # what is playing, as a path
+BEFORE = (0, 0)                         # how many times NOW had played before this time, and when last
 RECENT: list = []                       # what has played lately, oldest first
 PROBLEM = ""                            # why the last tune could not be played
 UNPLAYABLE = HOME / "unplayable.txt"    # path, a tab, why: tunes that cannot be played this way
@@ -106,7 +109,7 @@ def is_local(path: str) -> bool:
 
 def local_set() -> set:
     """The songs he may choose from: none unless a page is open to play them."""
-    return {LOCAL + r for r in library()} if screen_open() else set()
+    return {LOCAL + r for r in library()} - set(dislikes()) if screen_open() else set()
 
 
 def local_by_id(i: int):
@@ -143,7 +146,7 @@ def track_message(path: str) -> bytes:
 
 
 def pick_next_local(current: str) -> str:
-    files = {LOCAL + r for r in library()}
+    files = {LOCAL + r for r in library()} - set(dislikes())
     pool = files - {current} - set(RECENT[-8:]) or files - {current} or files
     return random.choice(sorted(pool)) if pool else ""
 
@@ -300,12 +303,38 @@ def known() -> set:
         every = set(INDEX.read_text(encoding="utf-8").split("\n")) - {""}
     except OSError:
         return set()
-    return (every - set(bad())) | set(compose.saved())
+    return ((every - set(bad())) | set(compose.saved())) - set(dislikes())
+
+
+def _plays() -> dict:
+    try:
+        data = json.loads(PLAYS.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def remember(path: str) -> None:
+    """Note that it is playing now: lately, and in the long list of what has been played."""
+    global BEFORE
     RECENT.append(path)
     del RECENT[:-12]
+    plays = _plays()
+    count, last = plays.get(path, [0, 0])
+    BEFORE = (count, last)
+    plays[path] = [count + 1, int(time.time())]
+    try:
+        HOME.mkdir(mode=0o700, exist_ok=True)
+        PLAYS.write_text(json.dumps(plays), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def standing(path: str) -> dict:
+    """What is known of a tune: liked, disliked, and how often it has played before (for the one now playing,
+    before this time)."""
+    count, last = BEFORE if path == NOW else (_plays().get(path) or [0, 0])
+    return {"favourite": path in favourites(), "disliked": path in dislikes(), "plays": count, "last": last}
 
 
 def pick_next(current: str) -> str:
@@ -320,6 +349,37 @@ def pick_next(current: str) -> str:
     if liked and random.random() < 0.2:
         return random.choice(liked)
     return random.choice(sorted(pool))
+
+
+def dislikes() -> list[str]:
+    try:
+        return [p for p in DISLIKES.read_text(encoding="utf-8").split("\n") if p]
+    except OSError:
+        return []
+
+
+def _write(file: Path, paths: list) -> None:
+    HOME.mkdir(mode=0o700, exist_ok=True)
+    file.write_text("".join(p + "\n" for p in paths), encoding="utf-8")
+
+
+def rate(path: str, up: bool) -> str:
+    """A thumb for a tune. A thumbs-up makes it a favourite and a thumbs-down stops it being offered;
+    the same thumb again takes it back. Returns what it is now: favourite, disliked or none."""
+    liked, disliked = favourites(), dislikes()
+    if up:
+        if path in liked:
+            _write(FAVOURITES, [p for p in liked if p != path])
+            return "none"
+        _write(FAVOURITES, liked + [path])
+        _write(DISLIKES, [p for p in disliked if p != path])
+        return "favourite"
+    if path in disliked:
+        _write(DISLIKES, [p for p in disliked if p != path])
+        return "none"
+    _write(DISLIKES, disliked + [path])
+    _write(FAVOURITES, [p for p in liked if p != path])
+    return "disliked"
 
 
 def alternative(tried: list) -> str:
@@ -370,6 +430,8 @@ def add_favourite(path: str) -> bool:
         return False
     with FAVOURITES.open("a", encoding="utf-8") as f:
         f.write(path + "\n")
+    if path in dislikes():
+        _write(DISLIKES, [p for p in dislikes() if p != path])
     return True
 
 

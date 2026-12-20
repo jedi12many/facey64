@@ -551,7 +551,8 @@ def main() -> None:
                 "characters": characters.names(),
                 "brain": MODEL if brain else "",
                 "mic": bool(ears), "wake": bool(ears and ears.wake),
-                "now": music.title(now) if now else "",
+                "now": music.title(now) if now else "", "now_path": now,
+                "standing": music.standing(now) if now else None,
                 "now_where": ("screen" if now and music.is_local(now) else "c64") if now else "",
                 "music_mode": music_mode, "autoplay": autoplay,
                 "songs": len(music.library()),
@@ -584,6 +585,25 @@ def main() -> None:
                         ears.music(0)
                 elif kind == "play" and music.is_local(arg):
                     send_local(arg)
+                elif kind == "rate":            # a thumb, "up" or "down", then a tab and the tune
+                    word, _, path = arg.partition("\t")
+                    path = path or music.NOW
+                    if not path or word not in ("up", "down"):
+                        return
+                    result = music.rate(path, word == "up")
+                    print(f"{music.title(path)}: {result}")
+                    if path == music.NOW and not music.is_local(path):
+                        show_now(True)          # the star on the C64's screen
+                    if result == "disliked" and path == music.NOW and not music.native(path):
+                        if music.is_local(path):
+                            nxt = music.pick_next_local(path)
+                        else:
+                            nxt = music.pick_next(path) if music_mode != "ultimate" else ""
+                        if nxt and nxt != path:
+                            following = True
+                            send_tune(nxt)      # on to something else
+                        else:
+                            control("stop")
             except Exception as e:
                 print(f"app: {kind}: {e}")
 
