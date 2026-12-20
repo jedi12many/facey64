@@ -112,7 +112,7 @@ def spoken(piece: str, found: set, plays: list | None = None) -> str:
             if plays is not None:
                 plays.append("STOP")        # the server stops the music
             continue
-        tunes = {t.lower(): t for t in music.known()}
+        tunes = {t.lower(): t for t in music.known() | music.local_set()}
         if plays is not None and path.lower() in tunes:
             plays.append(tunes[path.lower()])   # played once he has spoken
         else:
@@ -181,7 +181,7 @@ class Brain:
         if place := os.environ.get("LOCATION"):
             body["system"] += f"\nThe speaker lives in {place}."
         self.plays = []
-        tunes = music.known()
+        tunes = music.known() | music.local_set()
         if tunes or os.environ.get("MUSIC_MODE", "facey") != "ultimate":
             body["system"] += music.prompt(text, tunes, self.played())
             if music.PROBLEM:

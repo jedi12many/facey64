@@ -110,9 +110,23 @@ hides the text at the bottom. The board can be a real one: `bot board photo.jpg`
 WIDTH HEIGHT` to choose the part, in pixels, 3 wide to 4 high) puts a photo of a motherboard at
 `~/.facey64/board.jpg`, and the plates of the face are then cut from it; `bot board off` goes back
 to the drawn one. The photo stays on the mini PC; it is not part of the repository. To use only the screen, set `AUTOLAUNCH=0` so that the server does not start the C64 program.
-The page cannot play tunes, so those still go to the C64 (see below). Settings: `SCREEN=0` turns
+The page cannot play SID tunes, so those still go to the C64 (see below), but it plays your own music (next
+section). Settings: `SCREEN=0` turns
 it off, `SCREEN_PORT` (6465), and `SCREEN_HOST=0.0.0.0` to open it from another device on your LAN
 (there is no authentication, as with port 6464).
+
+## Your own music
+
+Put songs (mp3, flac, ogg, opus, wav, m4a, aac) in `~/Music` on the mini PC, or set `MUSIC_DIR` to another
+folder. While a screen page is open (`bot screen`), Monty and the others are given the collection beside the
+SID tunes, as `LOCAL/artist/album/song.mp3` paths, and play one when you ask ("play something by Nina Simone",
+"put on some jazz"). The page streams the file from the server and plays it itself: the volume drops while he talks and
+comes back, the mouth becomes a spectrum meter, the forehead screen an equaliser, and the head sways with the bass.
+Keys on the page: `n` another song, `+` and `-` for volume, `p` to change character as before; asking him to
+stop (or any talk that stops music) ends it. The next song follows when one ends, as with SID tunes
+(`MUSIC_AUTOPLAY=0` for one only). Songs are only offered while a page is open, since the C64 cannot play
+them. The folder is read in place and cached for two minutes; the page can only fetch files inside it. As with
+the rest, there is no authentication: keep ports 6464 and 6465 on your LAN.
 
 ## Day to day
 

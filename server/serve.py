@@ -214,6 +214,8 @@ def main() -> None:
         screens = Screens()             # pages on the mini PC's own screen (screen.py)
         if os.environ.get("SCREEN", "1") != "0":
             screens.serve()
+        music.screen_open = screens.count       # songs from this machine are offered while a page is open
+        screens.resolve = music.local_by_id
 
         def faces() -> bool:
             return bool(client or screens.count())
@@ -282,7 +284,7 @@ def main() -> None:
             that is news to it."""
             nonlocal last_now
             path = music.NOW
-            if not client or not path or music_mode == "ultimate":
+            if not client or not path or music_mode == "ultimate" or music.is_local(path):
                 return
             state = (path, path in music.favourites())
             if state == last_now and not force:
@@ -293,9 +295,35 @@ def main() -> None:
             except OSError:
                 pass
 
+        def send_local(path: str) -> None:
+            """A song from this machine: the page on the screen plays it."""
+            nonlocal following, ahead
+            if not screens.count():
+                print("no screen page open to play it on")
+                return
+            if ahead:
+                ahead[1].cancel()
+                ahead = None
+            try:
+                if client:
+                    client.sendall(b"AX")           # a tune on the C64 gives way
+                screens.broadcast(music.track_message(path))
+            except (OSError, ValueError) as e:
+                print(f"error: {e}")
+                return
+            music.NOW = path
+            music.remember(path)
+            following = True
+            if ears:                                # the mic would hear it from the speakers
+                ears.music(music.local_seconds(path))
+            print(f"playing {music.title(path)} on the screen")
+
         def send_tune(path: str, job=None) -> None:
             """Prepare a tune and send it; facey starts it once he has finished
             speaking, and keeps running while it plays."""
+            if music.is_local(path):
+                return send_local(path)
+            screens.broadcast(b"AX")                # a song on the screen gives way
             started = time.monotonic()
             nonlocal ahead
             if ahead and ahead[1] is not job:
@@ -375,7 +403,7 @@ def main() -> None:
                         break
                     send(mood, pcm if more else LEAD + pcm, more, fx)
                     if (brain and brain.plays and brain.plays[-1] != "STOP" and not job
-                            and not music.native(brain.plays[-1])
+                            and not music.native(brain.plays[-1]) and not music.is_local(brain.plays[-1])
                             and music_mode != "ultimate"):
                         job = music.message_later(brain.plays[-1])  # while he talks
                     if not more:
@@ -384,8 +412,8 @@ def main() -> None:
                 if ears:
                     ears.mute(seconds + 1.5)
                 if brain and brain.plays and brain.plays[-1] == "STOP":
-                    if client and music_mode != "ultimate":
-                        client.sendall(b"AX")
+                    if music_mode != "ultimate":
+                        emit(b"AX")
                     cancel_timers()
                     last_now = None
                     following, ahead = False, None
@@ -450,7 +478,11 @@ def main() -> None:
                     elif k == ANOTHER:      # the button for a different tune
                         respond("Play something else.", heard=True)
                     elif k == ENDED:        # the tune ran out: on to the next
-                        if following and ahead:
+                        if music.is_local(music.NOW):
+                            if following and autoplay and (nxt := music.pick_next_local(music.NOW)):
+                                print("the song ended; on to the next")
+                                send_local(nxt)
+                        elif following and ahead:
                             path, job = ahead
                             ahead = None
                             print("the tune ended; on to the next")

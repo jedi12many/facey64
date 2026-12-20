@@ -23,6 +23,7 @@ import os
 import random
 import re
 import struct
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -30,6 +31,8 @@ import urllib.request
 
 import compose
 import config
+from pathlib import Path
+
 from config import HOME
 
 INDEX = HOME / "sids.txt"               # one path a line
@@ -64,6 +67,85 @@ def _entries(ftp: ftplib.FTP, path: str) -> list[tuple[str, bool]]:
         elif match := DOS.match(line):
             found.append((match[2], match[1] == "<DIR>"))
     return [(n, d) for n, d in found if n not in (".", "..")]
+
+
+# ---- songs on this machine, played by the page on the mini PC's screen (screen.py)
+# They sit in the list beside the tunes, as LOCAL/folder/file.mp3.
+LOCAL = "LOCAL/"
+AUDIO = {".mp3", ".flac", ".ogg", ".opus", ".wav", ".m4a", ".aac"}
+screen_open = lambda: 0             # serve.py: how many pages are open to play them
+_lib: dict = {"at": 0.0, "files": []}
+
+
+def local_root() -> Path:
+    return Path(os.environ.get("MUSIC_DIR") or Path.home() / "Music").expanduser()
+
+
+def library() -> list[str]:
+    """The songs in MUSIC_DIR (~/Music), as paths from there, sorted; looked at again every two minutes."""
+    if time.monotonic() - _lib["at"] < 120 and _lib["files"] is not None and _lib["at"]:
+        return _lib["files"]
+    root, found = local_root(), []
+    try:
+        for dirpath, dirs, names in os.walk(root, followlinks=True):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for n in names:
+                if Path(n).suffix.lower() in AUDIO and not n.startswith("."):
+                    found.append(Path(dirpath, n).relative_to(root).as_posix())
+            if len(found) >= 60000:
+                break
+    except OSError:
+        pass
+    _lib["files"], _lib["at"] = sorted(found)[:60000], time.monotonic()
+    return _lib["files"]
+
+
+def is_local(path: str) -> bool:
+    return path.startswith(LOCAL)
+
+
+def local_set() -> set:
+    """The songs he may choose from: none unless a page is open to play them."""
+    return {LOCAL + r for r in library()} if screen_open() else set()
+
+
+def local_by_id(i: int):
+    """The file behind a number from the library (the page asks for songs by number), or None."""
+    files = library()
+    if not 0 <= i < len(files):
+        return None
+    root = local_root().resolve()
+    try:
+        path = (root / files[i]).resolve()
+        path.relative_to(root)              # a link that leads out of the folder is not followed
+    except (OSError, ValueError):
+        return None
+    return path if path.is_file() else None
+
+
+def local_seconds(path: str) -> float:
+    """How long a song is, so that the microphone can rest while it plays."""
+    file = local_by_id(library().index(path[len(LOCAL):])) if path[len(LOCAL):] in library() else None
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                              str(file)], capture_output=True, text=True, timeout=15).stdout
+        return min(float(out.strip()), 3600)
+    except (ValueError, OSError, subprocess.SubprocessError, TypeError):
+        return 240.0
+
+
+def track_message(path: str) -> bytes:
+    """What the page is sent to play a song: "AT", the song's number (2 bytes), the length of
+    its title (at most 120 bytes), then the title in UTF-8. The page fetches /music/NUMBER."""
+    files = library()
+    text = title(path).encode("utf-8")[:120].decode("utf-8", "ignore").encode("utf-8")
+    return b"AT" + struct.pack("<HB", files.index(path[len(LOCAL):]), len(text)) + text
+
+
+def pick_next_local(current: str) -> str:
+    files = {LOCAL + r for r in library()}
+    pool = files - {current} - set(RECENT[-8:]) or files - {current} or files
+    return random.choice(sorted(pool)) if pool else ""
 
 
 def native(path: str) -> bool:
@@ -295,6 +377,10 @@ def title(path: str) -> str:
     """A tune's path as words: .../Hubbard_Rob/Commando.sid -> Commando (Hubbard Rob)."""
     if compose.is_composed(path):
         return compose.title(path)
+    if is_local(path):                  # Artist/Album/01 Song.mp3 -> 01 Song (Artist)
+        parts = path[len(LOCAL):].split("/")
+        name = Path(parts[-1]).stem
+        return f"{name} ({parts[-3] if len(parts) > 2 else parts[-2]})" if len(parts) > 1 else name
     parts = path.rsplit("/", 2)
     name = re.sub(r"\.(sid|prg)$", "", parts[-1], flags=re.IGNORECASE)
     by = parts[-2] if len(parts) > 2 else ""
@@ -362,6 +448,13 @@ def prompt(text: str, tunes: set, earlier: list | None = None) -> str:
                 " to a minute), and never put notes in your reply. Pieces written before"
                 " appear in the list below as COMPOSED/ paths: play one with PLAY: and its"
                 " path, as for any tune.\n")
+    if any(is_local(p) for p in seen):
+        out += ("Paths starting with LOCAL/ are songs from the speaker's own music collection (folders"
+                " are usually artist, then album); they play through the speakers of the screen your face"
+                " is on, and your face dances to them. Pick them the same way, with PLAY: and the exact"
+                " path, and say the artist and the title in a few words. The list shows only some of"
+                " the collection: when the speaker asks for an artist or a song, the matching ones"
+                " are in it.\n")
     if any(native(p) for p in seen):
         out += ("Paths ending in .prg are programs that play their own music: the screen"
                 " is theirs for a few minutes and your face is gone while they run, so"

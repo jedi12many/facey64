@@ -96,6 +96,8 @@ LOCATION=$place
 #MUSIC_MINUTES=5
 #MUSIC_DELAY=3
 # AUTOLAUNCH=0
+# your own songs, offered to the characters while a screen page is open (bot screen)
+#MUSIC_DIR=~/Music
 # the face on the mini PC's own screen (bot screen): SCREEN=0 turns it off
 #SCREEN_PORT=6465
 #SCREEN_HOST=127.0.0.1

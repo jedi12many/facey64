@@ -62,8 +62,11 @@ changes, and shown on row 22 ("talking to NAME") when no tune is playing.
 
 The page on the mini PC's screen (`server/screen.py`, `screen/index.html`) is sent the same `AF`, `AC` and
 `AL` messages, as one stream (`GET /stream` on port 6465; a zero byte between messages is a keepalive), and
-plays the speech itself. Nothing else is sent to it: no tunes. It sends its keys back with `POST /key`
-(`T`, `S`, `P`, and the header `X-Facey: 1`). The C64 and any number of pages can be connected at once.
+plays the speech itself. SID tunes are not sent to it, but songs from `MUSIC_DIR` are: `AT`, a song number
+(u16) and a title (length u8, UTF-8) tell it to fetch `GET /music/<number>` (with `Range` support; only files
+inside `MUSIC_DIR`) and play it. `AX` (two bytes) stops it and goes to pages as well as the C64. It sends its
+keys back with `POST /key` (`T`, `S`, `P`, `N` for another song, `E` when the song ended, and the header
+`X-Facey: 1`). The C64 and any number of pages can be connected at once.
 
 ## Listening started by the wake word
 

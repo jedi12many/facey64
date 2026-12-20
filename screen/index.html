@@ -187,7 +187,7 @@ let stateAt = 0, lastActive = 0;
 let conn = false, who = "", faceKind = 1;
 const target = { a: 0, k: 0, at: 0 };
 const segs = [];                 // speech being played: {t0, t1, levels, mood, fx}
-let audio = null, queueEnd = 0, queueLive = false, soundLocked = false;
+let dancing = false, audio = null, queueEnd = 0, queueLive = false, soundLocked = false;
 
 function setTarget(a, k) { target.a = a; target.k = k; target.at = now; }
 function setState(s) {
@@ -229,13 +229,49 @@ function enqueue(pcm, rate, levels, mood, fx) {
 }
 const clock = () => audio && audio.state === "running" ? audio.currentTime : now;
 
+// ---------------------------------------------------------------- songs from the mini PC's own collection
+const mus = { el: null, on: false, title: "", gain: null, an: null, bins: null, spec: new Float32Array(15), bass: 0, level: 0, vol: .8 };
+function playTrack(id, title) {
+  startAudio();
+  if (!audio) return;
+  if (!mus.el) {
+    const el = new Audio(); el.preload = "auto"; mus.el = el;
+    const src = audio.createMediaElementSource(el);
+    mus.gain = audio.createGain(); mus.an = audio.createAnalyser(); mus.an.fftSize = 512; mus.an.smoothingTimeConstant = .55;
+    mus.bins = new Uint8Array(mus.an.frequencyBinCount);
+    src.connect(mus.gain); mus.gain.connect(mus.an); mus.an.connect(audio.destination);
+    el.addEventListener("ended", () => { mus.on = false; mus.title = ""; key("E"); });
+  }
+  mus.el.src = "music/" + id; mus.title = title; mus.on = true;
+  mus.el.play().catch(() => { mus.on = false; });
+  lastActive = now;
+  if (state === "idle") setState("ready");
+}
+function stopTrack() { if (mus.el) mus.el.pause(); mus.on = false; mus.title = ""; }
+function listen(dt, ducked) {                   // the song's spectrum, in 15 bands, and how it is ducked under his voice
+  if (mus.gain && audio) mus.gain.gain.setTargetAtTime(mus.vol * (ducked ? .22 : 1), audio.currentTime, .15);
+  let bass = 0, level = 0;
+  if (mus.on && mus.an) {
+    mus.an.getByteFrequencyData(mus.bins);
+    for (let i = 0; i < 15; i++) {
+      const lo = Math.floor(Math.pow(110, i / 15)), hi = Math.max(lo + 1, Math.floor(Math.pow(110, (i + 1) / 15)));
+      let sum = 0; for (let b = lo; b < hi; b++) sum += mus.bins[b];
+      const v = clamp(sum / (hi - lo) / 255 * (1 + i * .07));
+      mus.spec[i] = v > mus.spec[i] ? lerp(mus.spec[i], v, .7) : lerp(mus.spec[i], v, 1 - Math.exp(-dt * 9));
+    }
+    for (let b = 1; b < 5; b++) bass += mus.bins[b] / 255 / 4;
+    level = mus.spec.reduce((a, v) => a + v, 0) / 15;
+  } else mus.spec.fill(0);
+  mus.bass = lerp(mus.bass, bass, 1 - Math.exp(-dt * 12)); mus.level = lerp(mus.level, level, 1 - Math.exp(-dt * 8));
+}
+
 // ---------------------------------------------------------------- the server's messages
 function parse(buf) {
   let p = 0;
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   while (p < buf.length) {
     if (buf[p] === 0) { p++; continue; }                       // keepalive
-    if (buf.length - p < 3) break;
+    if (buf.length - p < 2) break;
     const kind = String.fromCharCode(buf[p], buf[p + 1]);
     if (kind === "AF") {
       if (buf.length - p < 11) break;
@@ -247,10 +283,20 @@ function parse(buf) {
       if (len === 0) { if (state === "thinking" || state === "listening") { setState("ready"); } continue; }
       enqueue(pcm, Math.round(6250000 / div), levels, flags & 7, (flags >> 3) & 15);
     } else if (kind === "AC") {
+      if (buf.length - p < 3) break;
       const n = buf[p + 2];
       if (buf.length - p < 4 + n) break;
       who = String.fromCharCode(...buf.slice(p + 3, p + 3 + n)); faceKind = buf[p + 3 + n]; p += 4 + n;
+    } else if (kind === "AT") {                                 // a song to play: its number and title
+      if (buf.length - p < 5) break;
+      const id = dv.getUint16(p + 2, true), n = buf[p + 4];
+      if (buf.length - p < 5 + n) break;
+      const title = new TextDecoder().decode(buf.slice(p + 5, p + 5 + n)); p += 5 + n;
+      playTrack(id, title);
+    } else if (kind === "AX") {
+      p += 2; stopTrack();
     } else if (kind === "AL") {
+      if (buf.length - p < 3) break;
       const on = buf[p + 2]; p += 3;
       lastActive = now;
       setState(on ? "listening" : "thinking");
@@ -287,6 +333,9 @@ addEventListener("keydown", e => {
   if (e.repeat) return;
   if (e.key === " ") { e.preventDefault(); talkButton(); }
   else if (e.key === "p" || e.key === "P") key("P");
+  else if (e.key === "n" || e.key === "N") key("N");
+  else if (e.key === "+" || e.key === "=") mus.vol = clamp(mus.vol + .1);
+  else if (e.key === "-" || e.key === "_") mus.vol = clamp(mus.vol - .1);
   else if (e.key === "f" || e.key === "F") { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
 });
 addEventListener("pointerdown", () => { startAudio(); });
@@ -447,7 +496,8 @@ DRAW.mouth = (c, w, h, m, a) => {
   for (let i = 0; i < n; i++) {
     const e = (i / (n - 1)) * 2 - 1, x = e * span;
     const mid = (1 - e * e) * .5 * F.curve * lit;                // a smile hangs low in the middle
-    const op = Math.min(1, (F.base + F.open) * lit) * (1 - e * e * .35);
+    let op = Math.min(1, (F.base + F.open) * lit) * (1 - e * e * .35);
+    if (F.eq > .02) op = lerp(op, clamp(mus.spec[Math.min(14, i)] * 1.35), F.eq);      // a song: the mouth shows its spectrum
     // the lamps stay inside the slot: the curve takes up to .9 of the room, the opening the rest
     const yt = clamp(mid * maxY * .9 * 1.0 - op * .55 * maxY, -maxY, maxY), yb = clamp(mid * maxY * .9 + op * .55 * maxY, -maxY, maxY);
     if (lit < .35) {
@@ -478,6 +528,8 @@ DRAW.screen = (c, w, h, m, a) => {
       const d = (head - x + cols) % cols; if (d > 8) continue;
       set(x, 5 + ECG[(x + cols) % ECG.length] * .9, 1 - d / 9);
     }
+  } else if (F.eq > .5) {
+    for (let x = 1; x < cols - 1; x += 2) { const hh = Math.round(mus.spec[Math.min(14, (x * 15 / cols) | 0)] * 9.5); for (let y = 0; y < hh; y++) set(x, 9 - y); }
   } else if (state === "listening") {
     for (let x = 1; x < cols - 1; x += 2) { const hh = 1 + (Math.abs(Math.sin(now * 5 + x * 1.7)) * 7 | 0); for (let y = 0; y < hh; y++) { set(x, 9 - y); } }
   } else {                                                          // a small copy of the face
@@ -673,10 +725,15 @@ function update(dt) {
   } else if (state === "talking" && t > queueEnd + .15) {
     setState("ready"); stateAt = now;
   }
-  if (state === "ready" && now - stateAt > 3 && F.mood !== 0 && !seg) F.mood = 0;
+  if (state === "ready" && now - stateAt > 3 && F.mood !== 0 && !seg && !mus.on) F.mood = 0;
+  listen(dt, !!seg);
+  dancing = mus.on && !seg && state !== "listening" && state !== "thinking";
   if (seg) F.mood = moodId;
+  else if (dancing && state === "ready" && F.mood !== 1) F.mood = 1;
+  if (mus.on) lastActive = now;
+  F.eq = lerp(F.eq || 0, dancing ? 1 : 0, 1 - Math.exp(-dt * 6));
   F.open = lerp(F.open, open, 1 - Math.exp(-dt * 22));
-  F.level = lerp(F.level, open, 1 - Math.exp(-dt * 14));
+  F.level = lerp(F.level, Math.max(open, dancing ? mus.level * 1.6 : 0), 1 - Math.exp(-dt * 14));
   if (IDLE_AFTER > 0 && (state === "ready") && now - lastActive > IDLE_AFTER) setState("idle");
   if (state === "thinking" && now - stateAt > 90) setState("ready");
 
@@ -694,6 +751,7 @@ function update(dt) {
   if (F.mood === 5 || state === "thinking") {
     const a = now * 2.6; tx = Math.cos(a) * .9; ty = Math.sin(a) * .7; txr = Math.cos(-a) * .9; tyr = Math.sin(-a) * .7;
   } else if (F.mood === 4) { tx = txr = 0; ty = tyr = 0; }
+  else if (dancing) { tx = txr = Math.sin(now * 1.7) * .8; ty = tyr = -.15 + mus.bass * .5; }
   const ge = 1 - Math.exp(-dt * (F.mood === 5 || state === "thinking" ? 14 : 8));
   F.gx = lerp(F.gx, tx, ge); F.gy = lerp(F.gy, ty, ge); F.gxr = lerp(F.gxr, txr, ge); F.gyr = lerp(F.gyr, tyr, ge);
   if (now > nextBlink) { F.blinkAt = now; nextBlink = now + 2 + Math.random() * 4; }
@@ -756,12 +814,13 @@ function sparks() {
 function hud() {
   if (!HUD) return;
   cx.save(); cx.font = "22px monospace"; cx.textBaseline = "middle";
-  const label = !conn ? "NO SIGNAL · WAITING FOR THE FACEY64 SERVER" : { idle: "STANDBY", listening: "LISTENING", thinking: "PROCESSING", talking: "TALKING", ready: "ONLINE" }[state];
+  const label = !conn ? "NO SIGNAL · WAITING FOR THE FACEY64 SERVER" : { idle: "STANDBY", listening: "LISTENING", thinking: "PROCESSING", talking: "TALKING", ready: "ONLINE" }[state]; const lab = dancing ? "PLAYING" : label;
   const col = !conn ? [255, 110, 90] : state === "idle" ? [120, 160, 190] : F.col;
   lamp(cx, 70, H - 56, 7, col, .6 + .4 * Math.sin(now * 3));
-  cx.fillStyle = rgba(col, .85); cx.textAlign = "left"; cx.fillText(label, 92, H - 56);
+  cx.fillStyle = rgba(col, .85); cx.textAlign = "left"; cx.fillText(lab, 92, H - 56);
+  if (mus.on && mus.title) { cx.save(); cx.textAlign = "center"; cx.fillStyle = rgba(F.col, .85); cx.fillText("♪  " + mus.title, W / 2, H - 56); cx.restore(); }
   if (who && conn) { cx.textAlign = "right"; cx.fillStyle = "rgba(170,200,220,.6)"; cx.fillText(who.toUpperCase(), W - 70, H - 56); }
-  if (soundLocked || (!audio && Q.get("mute") !== "1" && conn)) { cx.textAlign = "center"; cx.fillStyle = "rgba(255,210,120,.8)"; cx.fillText("PRESS ANY KEY FOR SOUND", W / 2, H - 56); }
+  if (!mus.on && (soundLocked || (!audio && Q.get("mute") !== "1" && conn))) { cx.textAlign = "center"; cx.fillStyle = "rgba(255,210,120,.8)"; cx.fillText("PRESS ANY KEY FOR SOUND", W / 2, H - 56); }
   cx.restore();
 }
 
@@ -786,9 +845,15 @@ function frame(ts) {
   pollPad(); checkAudio();
   update(dt);
   background();
+  cx.save();
+  if (F.eq > .02) {                                  // the whole face moves with the beat
+    cx.translate(960, 540); cx.rotate(Math.sin(now * 1.7) * .018 * F.eq * (.4 + mus.level * 2)); cx.translate(-960, -540 + mus.bass * 14 * F.eq);
+  }
   for (const p of plates) drawPlate(p);
   for (const m of mods) if (!(tex && m.deco)) drawMod(m);
-  sparks(); listeningWaves(); drawFx(); hud();
+  sparks();
+  cx.restore();
+  listeningWaves(); drawFx(); hud();
   glitchPass();
   requestAnimationFrame(frame);
 }
@@ -801,6 +866,8 @@ window.facey = {
   level(v) { F.open = v; },
   fx(n) { fxNow = n; fxUntil = now + 3; fxTick = 0; if (n === 4) glitchUntil = now + 1.4; },
   clock(v) { debugClock = v; },
+  song(id, title) { playTrack(id, title); },
+  get music() { return { on: mus.on, level: mus.level, bass: mus.bass, spec: Array.from(mus.spec), paused: mus.el ? mus.el.paused : null, t: mus.el ? mus.el.currentTime : 0 }; },
   hold(mood, lv) { segs.length = 0; const t = clock(); segs.push({ t0: t - 1, t1: t + 600, levels: new Uint8Array(12000).fill(lv), mood, fx: 0, fxDone: true }); queueEnd = t + 600; setState('talking'); },
   get state() { return state; },
 };
