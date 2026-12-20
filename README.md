@@ -115,6 +115,30 @@ section). Settings: `SCREEN=0` turns
 it off, `SCREEN_PORT` (6465), and `SCREEN_HOST=0.0.0.0` to open it from another device on your LAN
 (there is no authentication, as with port 6464).
 
+## One face at a time, and the control app
+
+The C64 and the mini PC's screen can both be connected, but only one has the face: it alone gets the
+speech, the characters and the listening state, and only its keys talk to him. The other waits (the screen
+page shows the idle board, "standby"), and still plays music when he picks some: SID tunes on the C64, your
+own songs on the screen page. Choose with the buttons at the top of the app, or `bot face c64` / `bot face
+screen`; the choice is remembered in `~/.facey64/face`. Until you choose, `FACE_DEVICE` (c64 or screen,
+default c64) decides.
+
+The app is at `http://localhost:6465/app` on the mini PC (`bot app` opens it):
+- **Status**: who has the face, switch character, what is playing (stop, another), type a line for him to
+  speak, system status (model, mic, whether the API key and the Ultimate password are set), the server log, restart.
+- **Settings**: every setting as a form, a file editor for the rest. Comments and lines it does not know
+  stay as they are. Most settings need a restart ("Save and restart" does it when the server runs as a service).
+- **Characters**: edit a personality, voice, digital voice, pitch, face and greeting, or add a new one.
+  Built-in characters get your own copy; "Back to the built-in one" removes it.
+- **Library**: search your music folder and play a song on the screen page.
+- **Memory**: what he remembers (`memory.txt`) and your sites (`sites.txt`), as plain text.
+
+The app only opens on the mini PC itself: other machines are refused, and so is a web address that is not
+localhost. `APP_LAN=1` (with `SCREEN_HOST=0.0.0.0`) lets other devices on your network use it; there is no
+login, so anyone there could change the settings. The API key and the Ultimate's password are never
+shown or changed in it; they stay in `~/claude.api` and `~/c64.pwd`.
+
 ## Your own music
 
 Put songs (mp3, flac, ogg, opus, wav, m4a, aac) in `~/Music` on the mini PC, or set `MUSIC_DIR` to another
@@ -125,7 +149,7 @@ comes back, the mouth becomes a spectrum meter, the forehead screen an equaliser
 Keys on the page: `n` another song, `+` and `-` for volume, `p` to change character as before; asking him to
 stop (or any talk that stops music) ends it. The next song follows when one ends, as with SID tunes
 (`MUSIC_AUTOPLAY=0` for one only). Songs are only offered while a page is open, since the C64 cannot play
-them. The folder is read in place and cached for two minutes; the page can only fetch files inside it. As with
+them (the screen does not need to have the face). The folder is read in place and cached for two minutes; the page can only fetch files inside it. As with
 the rest, there is no authentication: keep ports 6464 and 6465 on your LAN.
 
 ## Day to day

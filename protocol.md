@@ -68,6 +68,14 @@ inside `MUSIC_DIR`) and play it. `AX` (two bytes) stops it and goes to pages as 
 keys back with `POST /key` (`T`, `S`, `P`, `N` for another song, `E` when the song ended, and the header
 `X-Facey: 1`). The C64 and any number of pages can be connected at once.
 
+Only the active face is sent `AF`, `AC` and `AL` (see the README: one face at a time); `AX` goes to both.
+The page is also sent `AA` and one byte: 1 when the screen has the face, 0 when the C64 does (it then shows
+its standby board, and its `T`, `S` and `P` keys are ignored by the server, as are the C64's when the screen
+has the face; both may still send `N` and `E`).
+
+The config app uses `/app` and `/api/...` on the same port (see `server/appapi.py`): JSON, this machine only
+unless `APP_LAN=1`, and every call other than GET needs the header `X-Facey: 1`.
+
 ## Listening started by the wake word
 
 `AL` and one byte, from the server: 1 means the wake word was heard and the server is

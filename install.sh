@@ -98,9 +98,13 @@ LOCATION=$place
 # AUTOLAUNCH=0
 # your own songs, offered to the characters while a screen page is open (bot screen)
 #MUSIC_DIR=~/Music
+# which face is active until you choose one in the app or with bot face: c64 or screen
+#FACE_DEVICE=c64
 # the face on the mini PC's own screen (bot screen): SCREEN=0 turns it off
 #SCREEN_PORT=6465
 #SCREEN_HOST=127.0.0.1
+# 1 to let other devices on your network use the control app too (it has no login)
+#APP_LAN=0
 CONF
 fi
 

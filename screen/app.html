@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>facey64 control</title>
+<style>
+  :root { --bg:#06101a; --panel:#0c1a26; --line:#17304a; --ink:#cfe6dc; --dim:#7f9aa6; --acc:#5df2b0; --warn:#ffb25a; --bad:#ff6e5a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:18px; padding:14px 22px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
+  header h1 { font:600 18px monospace; color:var(--acc); margin:0; letter-spacing:.06em; }
+  nav { display:flex; gap:4px; flex-wrap:wrap; }
+  nav button { background:none; border:1px solid transparent; color:var(--dim); padding:6px 14px; border-radius:6px; cursor:pointer; font:inherit; }
+  nav button.on { color:var(--acc); border-color:var(--line); background:var(--panel); }
+  main { max-width:980px; margin:0 auto; padding:22px; }
+  section { display:none; } section.on { display:block; }
+  h2 { font:600 13px monospace; letter-spacing:.12em; text-transform:uppercase; color:var(--dim); margin:26px 0 10px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin-bottom:14px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  button.b { background:#12314a; color:var(--ink); border:1px solid #1f4a70; border-radius:7px; padding:8px 16px; cursor:pointer; font:inherit; }
+  button.b:hover { border-color:var(--acc); } button.b.hot { background:#0f5a43; border-color:var(--acc); color:#fff; }
+  button.b.danger { border-color:#6b2c25; } button.b:disabled { opacity:.45; cursor:default; }
+  .face { flex:1 1 240px; padding:18px; border:2px solid var(--line); border-radius:10px; background:#0a1722; cursor:pointer; text-align:left; color:var(--ink); font:inherit; }
+  .face.on { border-color:var(--acc); background:#0c2a24; }
+  .face b { display:block; font-size:17px; margin-bottom:4px; } .face small { color:var(--dim); }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#456; margin-right:6px; } .dot.ok { background:var(--acc); } .dot.no { background:var(--bad); }
+  .chips { display:flex; gap:8px; flex-wrap:wrap; } .chip { padding:6px 14px; border-radius:999px; border:1px solid var(--line); background:#0a1722; color:var(--ink); cursor:pointer; font:inherit; }
+  .chip.on { border-color:var(--acc); color:var(--acc); }
+  label { display:block; font-size:13px; color:var(--dim); margin:12px 0 4px; }
+  input[type=text], input[type=number], select, textarea { width:100%; background:#08131d; color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:8px 10px; font:inherit; }
+  textarea { font:13px/1.45 monospace; min-height:220px; resize:vertical; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:4px 22px; }
+  small.h { display:block; color:#587; font-size:12px; margin-top:3px; }
+  pre { background:#050c13; border:1px solid var(--line); border-radius:8px; padding:12px; max-height:320px; overflow:auto; font:12px/1.4 monospace; white-space:pre-wrap; margin:0; }
+  .note { color:var(--warn); font-size:13px; } .ok { color:var(--acc); }
+  #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#0f3a2c; border:1px solid var(--acc); padding:9px 18px; border-radius:8px; opacity:0; transition:opacity .25s; pointer-events:none; z-index:5; }
+  #toast.on { opacity:1; } #toast.bad { background:#3a1612; border-color:var(--bad); }
+  .lib { max-height:420px; overflow:auto; } .song { display:flex; justify-content:space-between; gap:10px; padding:5px 4px; border-bottom:1px solid #102233; }
+  .song span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .song button { flex:none; }
+  details summary { cursor:pointer; padding:6px 4px; color:var(--ink); } details summary:hover { color:var(--acc); }
+</style>
+</head>
+<body>
+<header>
+  <h1>FACEY64</h1>
+  <nav id="tabs"></nav>
+  <span style="flex:1"></span><span id="conn" class="note"></span>
+</header>
+<main>
+
+<section id="status">
+  <h2>Who has the face</h2>
+  <div class="card">
+    <div class="row">
+      <button class="face" id="f-c64"><b><span class="dot" id="d-c64"></span>C64 Ultimate</b><small id="s-c64"></small></button>
+      <button class="face" id="f-screen"><b><span class="dot" id="d-screen"></span>Mini PC screen</b><small id="s-screen"></small></button>
+    </div>
+    <small class="h">One face at a time. The other still plays music: SID tunes on the C64, your songs on the screen page.</small>
+  </div>
+
+  <h2>Character</h2>
+  <div class="card"><div class="chips" id="chars"></div></div>
+
+  <h2>Playing</h2>
+  <div class="card">
+    <div class="row"><div id="now" style="flex:1">Nothing</div>
+      <button class="b" id="next">Another</button><button class="b danger" id="stop">Stop</button></div>
+  </div>
+
+  <h2>Say something</h2>
+  <div class="card"><div class="row"><input type="text" id="say" placeholder="Type a line for him to speak as is" style="flex:1"><button class="b" id="sayb">Speak</button></div></div>
+
+  <h2>System</h2>
+  <div class="card" id="sys"></div>
+  <div class="row"><button class="b" id="restart">Restart the server</button><span id="restartnote" class="note"></span></div>
+
+  <h2>Log</h2>
+  <pre id="log"></pre>
+</section>
+
+<section id="settings">
+  <h2>Settings</h2>
+  <p class="note" id="setnote"></p>
+  <div id="setform"></div>
+  <div class="row" style="margin-top:14px"><button class="b hot" id="setsave">Save</button><button class="b" id="setrestart">Save and restart</button></div>
+  <details style="margin-top:24px"><summary>The raw file <span id="rawpath" style="color:var(--dim)"></span></summary>
+    <textarea id="raw" spellcheck="false"></textarea>
+    <div class="row" style="margin-top:8px"><button class="b" id="rawsave">Save the file</button></div>
+  </details>
+  <p class="h" style="color:var(--dim);font-size:13px">The API key stays in <code>~/claude.api</code> and the Ultimate's password in <code>~/c64.pwd</code>; they are not shown or changed here.</p>
+</section>
+
+<section id="characters">
+  <h2>Characters</h2>
+  <div class="chips" id="clist"></div>
+  <div class="card" id="cedit" style="margin-top:14px;display:none">
+    <div class="grid">
+      <div><label>Name</label><input type="text" id="c-name" disabled></div>
+      <div><label>Says when you switch to him</label><input type="text" id="c-hello"></div>
+      <div><label>Piper voice</label><select id="c-voice"></select></div>
+      <div><label>Digital voice (replaces the Piper voice)</label><select id="c-synth"></select></div>
+      <div><label>Pitch (1 is normal; higher is brighter)</label><input type="text" id="c-pitch"></div>
+      <div><label>Robot buzz (0 off, 1, 2, 3)</label><input type="text" id="c-robot"></div>
+      <div><label>Face</label><select id="c-face"><option value="">original</option><option value="robot">robot</option></select></div>
+    </div>
+    <label>Personality (what he is like, in plain words)</label>
+    <textarea id="c-text" spellcheck="true"></textarea>
+    <div class="row" style="margin-top:10px">
+      <button class="b hot" id="c-save">Save</button><button class="b" id="c-talk">Save and talk to him</button>
+      <button class="b danger" id="c-reset" style="display:none">Back to the built-in one</button>
+      <span id="c-state" style="color:var(--dim)"></span>
+    </div>
+  </div>
+  <div class="row" style="margin-top:16px"><input type="text" id="c-new" placeholder="new character, lowercase name" style="max-width:300px"><button class="b" id="c-add">Add</button></div>
+</section>
+
+<section id="library">
+  <h2>Your music <span id="libroot" style="text-transform:none;letter-spacing:0"></span></h2>
+  <div class="row"><input type="text" id="libq" placeholder="Search artist, album or song" style="flex:1"><span id="libcount" style="color:var(--dim)"></span></div>
+  <div class="card lib" id="libbox" style="margin-top:12px"></div>
+  <p class="note" id="libnote"></p>
+</section>
+
+<section id="memory">
+  <h2>What he remembers</h2>
+  <p style="color:var(--dim);margin-top:0">One fact a line, in your words. He uses these in every conversation.</p>
+  <textarea id="mem" spellcheck="true"></textarea>
+  <div class="row" style="margin-top:8px"><button class="b hot" id="memsave">Save</button></div>
+  <h2>Your sites</h2>
+  <p style="color:var(--dim);margin-top:0">One <code>name: https://address</code> a line. He can show these pages instead of searching.</p>
+  <textarea id="sites" spellcheck="false" style="min-height:140px"></textarea>
+  <div class="row" style="margin-top:8px"><button class="b hot" id="sitesave">Save</button></div>
+</section>
+
+</main>
+<div id="toast"></div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let toastT;
+function toast(msg, bad) { const t = $("toast"); t.textContent = msg; t.className = "on" + (bad ? " bad" : ""); clearTimeout(toastT); toastT = setTimeout(() => t.className = "", 2600); }
+async function api(method, path, body) {
+  const r = await fetch("/api/" + path, { method, headers: { "X-Facey": "1", "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!r.ok) { let m = r.status; try { m = (await r.json()).error || m; } catch (e) {} throw new Error(m); }
+  return r.json();
+}
+const post = (p, b) => api("POST", p, b).catch(e => { toast(e.message, true); throw e; });
+
+// ---- tabs
+const TABS = [["status", "Status"], ["settings", "Settings"], ["characters", "Characters"], ["library", "Library"], ["memory", "Memory"]];
+const loaded = {};
+function show(id) {
+  for (const [k] of TABS) { $(k).classList.toggle("on", k === id); $("tab-" + k).classList.toggle("on", k === id); }
+  location.hash = id; if (!loaded[id] && LOAD[id]) { loaded[id] = true; LOAD[id](); }
+}
+$("tabs").innerHTML = TABS.map(([k, n]) => `<button id="tab-${k}">${n}</button>`).join("");
+for (const [k] of TABS) $("tab-" + k).onclick = () => show(k);
+
+// ---- status
+let S = null;
+async function refresh() {
+  try { S = await api("GET", "state"); $("conn").textContent = ""; } catch (e) { $("conn").textContent = "server not answering"; return; }
+  for (const f of ["c64", "screen"]) $("f-" + f).classList.toggle("on", S.face === f);
+  $("d-c64").className = "dot " + (S.c64.connected ? "ok" : "no");
+  $("d-screen").className = "dot " + (S.screens ? "ok" : "no");
+  $("s-c64").textContent = (S.face === "c64" ? "Has the face. " : "Music box. ") + (S.c64.connected ? "Program connected." : "Program not connected: bot launch");
+  $("s-screen").textContent = (S.face === "screen" ? "Has the face. " : "Music box. ") + (S.screens ? S.screens + " page" + (S.screens > 1 ? "s" : "") + " open." : "No page open: bot screen");
+  $("chars").innerHTML = S.characters.map(n => `<button class="chip${n === S.persona ? " on" : ""}" data-n="${esc(n)}">${esc(n)}</button>`).join("");
+  $("now").innerHTML = S.now ? `♪ ${esc(S.now)} <span style="color:var(--dim)">on the ${S.now_where === "screen" ? "screen" : "C64"}</span>` : '<span style="color:var(--dim)">Nothing</span>';
+  $("sys").innerHTML = [
+    ["Brain", S.brain ? `<span class="ok">${esc(S.brain)}</span>` : '<span class="note">no API key: lines are spoken as typed</span>'],
+    ["Microphone", S.mic ? "ready" + (S.wake ? ", wake word on" : "") : '<span class="note">off</span>'],
+    ["Ultimate password", S.password_set ? "set" : "not set"],
+    ["Songs found", `${S.songs} in ${esc(S.music_dir)}`],
+    ["SID player", esc(S.music_mode) + (S.autoplay ? ", carries on with the next" : "")],
+  ].map(([k, v]) => `<div class="row" style="padding:3px 0"><span style="width:160px;color:var(--dim)">${k}</span><span>${v}</span></div>`).join("");
+  $("restart").disabled = false;
+}
+$("chars").onclick = e => { const n = e.target.dataset.n; if (n) post("persona", { name: n }).then(() => { toast("Switching to " + n); setTimeout(refresh, 700); }); };
+for (const f of ["c64", "screen"]) $("f-" + f).onclick = () => post("face", { face: f }).then(() => { toast("The face goes to the " + (f === "c64" ? "C64" : "mini PC screen")); setTimeout(refresh, 500); });
+$("stop").onclick = () => post("music", { action: "stop" }).then(() => setTimeout(refresh, 500));
+$("next").onclick = () => post("music", { action: "next" }).then(() => toast("Asking for another"));
+$("sayb").onclick = () => { const t = $("say").value.trim(); if (t) post("say", { text: t }); };
+$("say").onkeydown = e => { if (e.key === "Enter") $("sayb").click(); };
+$("restart").onclick = async () => {
+  if (!confirm("Restart the server? Talking stops for a few seconds.")) return;
+  const r = await post("restart", {}); $("restartnote").textContent = r.ok ? "Restarting…" : r.error;
+};
+async function log() { try { const r = await api("GET", "log?n=60"); const p = $("log"); const end = p.scrollTop + p.clientHeight >= p.scrollHeight - 20; p.textContent = r.text; if (end) p.scrollTop = p.scrollHeight; } catch (e) {} }
+setInterval(() => { if ($("status").classList.contains("on")) { refresh(); log(); } }, 2500);
+
+// ---- settings
+let SET = null;
+async function loadSettings() {
+  SET = await api("GET", "settings");
+  const groups = {}; for (const s of SET.schema) (groups[s.group] = groups[s.group] || []).push(s);
+  let html = "";
+  for (const [g, items] of Object.entries(groups)) {
+    html += `<h2>${esc(g)}</h2><div class="card"><div class="grid">`;
+    for (const s of items) {
+      const v = SET.values[s.key] ?? "";
+      let input;
+      if (s.kind === "bool") input = `<select data-k="${s.key}"><option value="">default (${s.default === "1" ? "on" : "off"})</option><option value="1"${v === "1" ? " selected" : ""}>on</option><option value="0"${v === "0" ? " selected" : ""}>off</option></select>`;
+      else if (s.kind.startsWith("choice:")) input = `<select data-k="${s.key}">` + s.kind.slice(7).split("|").map(o => `<option value="${o}"${v === o ? " selected" : ""}>${o || "default"}</option>`).join("") + `</select>`;
+      else input = `<input type="${s.kind === "number" ? "text" : "text"}" data-k="${s.key}" value="${esc(v)}" placeholder="${esc(s.default)}">`;
+      html += `<div><label>${esc(s.label)} <code style="color:#456">${s.key}</code></label>${input}${s.help ? `<small class="h">${esc(s.help)}</small>` : ""}</div>`;
+    }
+    html += `</div></div>`;
+  }
+  if (SET.other.length) html += `<p style="color:var(--dim);font-size:13px">Also in the file, edited below: ${SET.other.map(esc).join(", ")}</p>`;
+  $("setform").innerHTML = html; $("raw").value = SET.raw; $("rawpath").textContent = SET.path;
+  $("setnote").textContent = "Changes take effect after a restart.";
+}
+async function saveSettings(restart) {
+  const values = {}; for (const el of document.querySelectorAll("#setform [data-k]")) {
+    const k = el.dataset.k, v = el.value.trim(), was = SET.values[k] ?? "";
+    if (v !== was) values[k] = v;
+  }
+  try { if (Object.keys(values).length) await api("PUT", "settings", { values }); toast("Saved"); loaded.settings = false; await loadSettings(); loaded.settings = true;
+    if (restart) { const r = await post("restart", {}); toast(r.ok ? "Restarting…" : r.error, !r.ok); } } catch (e) { toast(e.message, true); }
+}
+$("setsave").onclick = () => saveSettings(false); $("setrestart").onclick = () => saveSettings(true);
+$("rawsave").onclick = () => api("PUT", "settings/raw", { text: $("raw").value }).then(() => { toast("Saved the file"); loadSettings(); }).catch(e => toast(e.message, true));
+
+// ---- characters
+let CH = null, cur = null;
+const SYNTHS = ["", "amiga", ...["m1","m2","m3","m4","m5","m6","m7","f1","f2","f3","f4","f5","croak"].map(v => "amiga " + v)];
+async function loadChars(pick) {
+  CH = await api("GET", "characters");
+  $("clist").innerHTML = CH.characters.map(c => `<button class="chip${c.name === cur ? " on" : ""}" data-n="${esc(c.name)}">${esc(c.name)}${c.custom ? " ✎" : ""}</button>`).join("");
+  $("c-voice").innerHTML = `<option value="">default</option>` + CH.voices.map(v => `<option>${esc(v)}</option>`).join("");
+  $("c-synth").innerHTML = SYNTHS.map(v => `<option value="${v}">${v || "none (Piper)"}</option>`).join("");
+  if (pick) openChar(pick);
+}
+function openChar(name) {
+  const c = CH.characters.find(x => x.name === name); if (!c) return; cur = name;
+  $("cedit").style.display = "block";
+  $("c-name").value = c.name; $("c-hello").value = c.settings.hello; $("c-pitch").value = c.settings.pitch; $("c-robot").value = c.settings.robot;
+  const v = c.settings.voice.replace(/^.*\//, "").replace(/\.onnx$/, "");
+  if (v && !CH.voices.includes(v)) $("c-voice").insertAdjacentHTML("beforeend", `<option>${esc(v)}</option>`);
+  $("c-voice").value = v; $("c-synth").value = c.settings.synth.toLowerCase(); $("c-face").value = c.settings.face;
+  $("c-text").value = c.text;
+  $("c-reset").style.display = c.custom && c.bundled ? "" : (c.custom ? "" : "none");
+  $("c-reset").textContent = c.bundled ? "Back to the built-in one" : "Delete this character";
+  $("c-state").textContent = c.custom ? (c.bundled ? "your version of a built-in character" : "yours") : "built in: saving makes your own copy";
+  for (const b of $("clist").children) b.classList.toggle("on", b.dataset.n === name);
+}
+$("clist").onclick = e => { if (e.target.dataset.n) openChar(e.target.dataset.n); };
+function charBody() { return { settings: { voice: $("c-voice").value, pitch: $("c-pitch").value, hello: $("c-hello").value, face: $("c-face").value, synth: $("c-synth").value, robot: $("c-robot").value }, text: $("c-text").value }; }
+async function saveChar(talk) {
+  try { await api("PUT", "characters/" + cur, charBody()); toast("Saved " + cur); await loadChars(cur);
+    if (talk) { await post("persona", { name: cur }); toast("Talking to " + cur); } else if (S && S.persona === cur) toast("Saved. Switch away and back (or restart) for the personality to load.");
+  } catch (e) { toast(e.message, true); }
+}
+$("c-save").onclick = () => saveChar(false); $("c-talk").onclick = () => saveChar(true);
+$("c-reset").onclick = async () => { if (!confirm(cur + ": " + $("c-reset").textContent + "?")) return; await api("DELETE", "characters/" + cur); toast("Done"); const gone = !CH.characters.find(c => c.name === cur).bundled; cur = null; await loadChars(); $("cedit").style.display = "none"; if (!gone) openChar(CH.characters[0].name); };
+$("c-add").onclick = async () => {
+  const n = $("c-new").value.trim();
+  if (!/^[a-z0-9_-]{1,32}$/.test(n)) return toast("Lowercase letters, digits, - or _", true);
+  if (CH.characters.some(c => c.name === n)) return toast("That name is taken", true);
+  try { await api("PUT", "characters/" + n, { settings: { hello: `Hello, ${n} here.` }, text: `You are ${n}. Describe in a few sentences who this character is, how they talk, what they love and what they cannot stand.` });
+    $("c-new").value = ""; await loadChars(n); } catch (e) { toast(e.message, true); }
+};
+
+// ---- library
+let LIB = null;
+async function loadLib() { LIB = await api("GET", "library"); $("libroot").textContent = LIB.root; renderLib(); }
+function renderLib() {
+  const q = $("libq").value.toLowerCase().trim(), words = q.split(/\s+/).filter(Boolean);
+  const hits = LIB.files.filter(f => words.every(w => f.toLowerCase().includes(w)));
+  $("libcount").textContent = hits.length + " of " + LIB.count + " songs";
+  $("libnote").textContent = LIB.count > LIB.files.length ? "Only the first " + LIB.files.length + " are listed; search narrows them." : (LIB.count ? "" : "No songs found. Put music in " + LIB.root + " (mp3, flac, ogg, opus, wav, m4a, aac).");
+  const rows = hits.slice(0, 300).map(f => `<div class="song"><span title="${esc(f)}">${esc(f.replace(/\.[^.]+$/, ""))}</span><button class="b" data-f="${esc(f)}">Play</button></div>`);
+  $("libbox").innerHTML = rows.join("") || '<span style="color:var(--dim)">nothing</span>' + (hits.length > 300 ? "" : "");
+}
+$("libq").oninput = () => LIB && renderLib();
+$("libbox").onclick = async e => {
+  const f = e.target.dataset.f; if (!f) return;
+  if (!S || !S.screens) toast("No screen page is open to play it on (bot screen)", true);
+  try { await api("POST", "music", { action: "play", path: "LOCAL/" + f }); toast("Playing"); } catch (err) { toast(err.message, true); }
+};
+
+// ---- memory
+async function loadMem() {
+  $("mem").value = (await api("GET", "files/memory")).text; $("sites").value = (await api("GET", "files/sites")).text;
+}
+$("memsave").onclick = () => api("PUT", "files/memory", { text: $("mem").value }).then(() => toast("Saved")).catch(e => toast(e.message, true));
+$("sitesave").onclick = () => api("PUT", "files/sites", { text: $("sites").value }).then(() => toast("Saved")).catch(e => toast(e.message, true));
+
+const LOAD = { settings: loadSettings, characters: () => loadChars(), library: loadLib, memory: loadMem };
+refresh(); log();
+show(TABS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : "status");
+</script>
+</body>
+</html>

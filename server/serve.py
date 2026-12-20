@@ -148,6 +148,7 @@ def split_tags(line: str) -> tuple[int | None, int, str]:
 
 
 TALK, DONE, NEXT, ANOTHER, ENDED = b"T", b"S", b"P", b"N", b"E"      # sent by the C64
+FACE_FILE = config.HOME / "face"        # which face is active: c64 or screen
 
 
 def make_ears():
@@ -217,12 +218,29 @@ def main() -> None:
         music.screen_open = screens.count       # songs from this machine are offered while a page is open
         screens.resolve = music.local_by_id
 
+        # Only one face is active at a time: the C64's or the mini PC's screen. The other still
+        # does what it is told with music (SID tunes on the C64, songs on the page).
+        try:
+            active = FACE_FILE.read_text().strip()
+        except OSError:
+            active = ""
+        if active not in ("c64", "screen"):
+            active = os.environ.get("FACE_DEVICE", "c64") if os.environ.get("FACE_DEVICE") in ("c64", "screen") else "c64"
+        screens.set_active(active == "screen")
+
         def faces() -> bool:
-            return bool(client or screens.count())
+            return bool(client) if active == "c64" else bool(screens.count())
 
         def emit(data: bytes) -> None:
-            """Send to every open screen page, then to the C64. Only a failure
+            """Speech, character, listening: to the active face only. Only a failure
             of the C64 raises, so that its caller can let it go."""
+            if active == "screen":
+                screens.broadcast(data)
+            elif client:
+                client.sendall(data)
+
+        def emit_all(data: bytes) -> None:
+            """Stopping music reaches both machines."""
             screens.broadcast(data)
             if client:
                 client.sendall(data)
@@ -398,7 +416,7 @@ def main() -> None:
                 for mood, fx, pcm in perform(line, brain, heard):
                     seconds += min(len(pcm), MAX_BYTES) / RATE
                     # a key from the c64 means the listener is cutting in
-                    if select.select(([client] if client else []) + [screens.keys_r],
+                    if select.select([client] if (active == "c64" and client) else [screens.keys_r],
                                      [], [], 0)[0]:
                         break
                     send(mood, pcm if more else LEAD + pcm, more, fx)
@@ -413,7 +431,9 @@ def main() -> None:
                     ears.mute(seconds + 1.5)
                 if brain and brain.plays and brain.plays[-1] == "STOP":
                     if music_mode != "ultimate":
-                        emit(b"AX")
+                        emit_all(b"AX")
+                    else:
+                        screens.broadcast(b"AX")
                     cancel_timers()
                     last_now = None
                     following, ahead = False, None
@@ -468,10 +488,13 @@ def main() -> None:
                 return False
             return True
 
-        def do_keys(keys: bytes) -> None:
-            """What the C64 or a screen page asked for, one letter at a time."""
+        def do_keys(keys: bytes, source: str) -> None:
+            """What the C64 or a screen page asked for, one letter at a time. The face that is
+            not active may only ask about music."""
             nonlocal ahead
             for k in (keys[i:i + 1] for i in range(len(keys))):
+                if source != active and k not in (ANOTHER, ENDED):
+                    continue
                 try:
                     if k == NEXT:
                         switch()
@@ -508,6 +531,68 @@ def main() -> None:
                     print(f"mic error: {e}")
                     send(0, b"")
 
+        def set_face(name: str) -> None:
+            """Hand the face to the C64 or to the screen."""
+            nonlocal active
+            if name not in ("c64", "screen") or name == active:
+                return
+            if ears:
+                ears.cancel()
+            active = name
+            try:
+                FACE_FILE.write_text(name + "\n")
+            except OSError as e:
+                print(f"could not remember the face: {e}")
+            screens.set_active(name == "screen")
+            print(f"the face is now on the {'mini PC screen' if name == 'screen' else 'C64'}")
+            show_who()
+
+        def status() -> dict:
+            now = music.NOW
+            return {
+                "face": active,
+                "c64": {"connected": bool(client), "ip": os.environ.get("C64U_IP", "")},
+                "screens": screens.count(),
+                "persona": os.environ.get("PERSONA") or "tenant",
+                "characters": characters.names(),
+                "brain": MODEL if brain else "",
+                "mic": bool(ears), "wake": bool(ears and ears.wake),
+                "now": music.title(now) if now else "",
+                "now_where": ("screen" if now and music.is_local(now) else "c64") if now else "",
+                "music_mode": music_mode, "autoplay": autoplay,
+                "songs": len(music.library()),
+                "pid": os.getpid(), "systemd": bool(os.environ.get("INVOCATION_ID")),
+            }
+        screens.status = status
+
+        def control(kind: str, arg: str = "") -> None:
+            """A request from the app, run here where the connections are."""
+            nonlocal following, ahead, last_now
+            try:
+                if kind == "face":
+                    set_face(arg)
+                elif kind == "persona":
+                    switch(arg)
+                elif kind == "say" and arg.strip():
+                    for mood, fx, pcm in perform("/happy " + arg.strip(), None):
+                        send(mood, pcm, False, fx)
+                elif kind == "next":
+                    respond("Play something else.", heard=True)
+                elif kind == "stop":
+                    emit_all(b"AX")
+                    cancel_timers()
+                    last_now, following = None, False
+                    if ahead:
+                        ahead[1].cancel()
+                    ahead = None
+                    music.NOW = ""
+                    if ears:
+                        ears.music(0)
+                elif kind == "play" and music.is_local(arg):
+                    send_local(arg)
+            except Exception as e:
+                print(f"app: {kind}: {e}")
+
         if os.environ.get("C64U_IP") and os.environ.get("AUTOLAUNCH", "1") != "0":
             start_c64()
         else:
@@ -516,7 +601,7 @@ def main() -> None:
         show_who()                      # so that a page that opens knows who is here
         print(prompt, end="", flush=True)
         while True:
-            watch = [server, screens.keys_r] + ([client] if client else [])
+            watch = [server, screens.keys_r, screens.ctl_r] + ([client] if client else [])
             if ears and ears.wake:
                 watch.append(ears)
             if watch_stdin:
@@ -542,8 +627,13 @@ def main() -> None:
                             send(0, b"")
                 print(prompt, end="", flush=True)
 
+            if screens.ctl_r in ready:      # the app on the mini PC asked for something
+                for cmd in screens.commands():
+                    control(*cmd)
+                print(prompt, end="", flush=True)
+
             if screens.keys_r in ready:     # a page on the mini PC's screen
-                do_keys(screens.keys())
+                do_keys(screens.keys(), "screen")
                 print(prompt, end="", flush=True)
 
             if server in ready:         # new or restarted c64
@@ -562,7 +652,7 @@ def main() -> None:
                 if not keys:
                     print("\nc64 disconnected")
                     drop()
-                do_keys(keys)
+                do_keys(keys, "c64")
                 print(prompt, end="", flush=True)
 
             if sys.stdin in ready:

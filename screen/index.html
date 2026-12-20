@@ -184,7 +184,7 @@ const F = {                      // what the face is doing right now, eased towa
 };
 let state = "idle";              // idle, listening, thinking, talking, ready
 let stateAt = 0, lastActive = 0;
-let conn = false, who = "", faceKind = 1;
+let owner = true, conn = false, who = "", faceKind = 1;
 const target = { a: 0, k: 0, at: 0 };
 const segs = [];                 // speech being played: {t0, t1, levels, mood, fx}
 let dancing = false, audio = null, queueEnd = 0, queueLive = false, soundLocked = false;
@@ -295,6 +295,11 @@ function parse(buf) {
       playTrack(id, title);
     } else if (kind === "AX") {
       p += 2; stopTrack();
+    } else if (kind === "AA") {                                 // whether this screen has the face
+      if (buf.length - p < 3) break;
+      owner = !!buf[p + 2]; p += 3;
+      if (owner) { lastActive = now; if (state === "listening" || state === "thinking") setState("ready"); }
+      else if (!mus.on) setState("idle");
     } else if (kind === "AL") {
       if (buf.length - p < 3) break;
       const on = buf[p + 2]; p += 3;
@@ -321,7 +326,7 @@ async function connect() {
   conn = false;
   setTimeout(connect, 2000);
 }
-function key(k) { fetch("/key", { method: "POST", headers: { "X-Facey": "1" }, body: k }).catch(() => {}); }
+function key(k) { if (!owner && "TSP".includes(k)) return; fetch("/key", { method: "POST", headers: { "X-Facey": "1" }, body: k }).catch(() => {}); }
 
 function talkButton() {
   startAudio();
@@ -814,7 +819,7 @@ function sparks() {
 function hud() {
   if (!HUD) return;
   cx.save(); cx.font = "22px monospace"; cx.textBaseline = "middle";
-  const label = !conn ? "NO SIGNAL · WAITING FOR THE FACEY64 SERVER" : { idle: "STANDBY", listening: "LISTENING", thinking: "PROCESSING", talking: "TALKING", ready: "ONLINE" }[state]; const lab = dancing ? "PLAYING" : label;
+  const label = !conn ? "NO SIGNAL · WAITING FOR THE FACEY64 SERVER" : (!owner && !mus.on) ? "STANDBY · THE C64 HAS THE FACE" : { idle: "STANDBY", listening: "LISTENING", thinking: "PROCESSING", talking: "TALKING", ready: "ONLINE" }[state]; const lab = dancing ? "PLAYING" : label;
   const col = !conn ? [255, 110, 90] : state === "idle" ? [120, 160, 190] : F.col;
   lamp(cx, 70, H - 56, 7, col, .6 + .4 * Math.sin(now * 3));
   cx.fillStyle = rgba(col, .85); cx.textAlign = "left"; cx.fillText(lab, 92, H - 56);

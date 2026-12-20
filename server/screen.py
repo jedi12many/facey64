@@ -1,8 +1,8 @@
 """A face for the mini PC's own screen.
 
 The server sends the same messages to the page that it sends to the C64 (protocol.md): speech with
-its mouth positions and mood, the active character, and the wake word's listening state. The page
-plays the speech itself. SID tunes are not sent (the page cannot play them, so they stay with the C64);
+its mouth positions and mood, the active character, and the wake word's listening state, while the screen
+has the face (only one of the two does). The page plays the speech itself. SID tunes are not sent (the page cannot play them, so they stay with the C64);
 songs from MUSIC_DIR (~/Music) are: the page plays them and the face dances.
 
     GET  /          the page (screen/index.html)
@@ -10,10 +10,12 @@ songs from MUSIC_DIR (~/Music) are: the page plays them and the face dances.
     GET  /music/N   a song from the library (MUSIC_DIR, ~/Music), with ranges so it can be wound
     GET  /stream    the messages, as they happen, until the page goes away
     POST /key       one letter from the page: T start listening, S stop, P next character
+    /app, /api/...  the control app (screen/app.html, appapi.py): this machine only unless APP_LAN=1
 
 By default it listens on this machine only (SCREEN_HOST=0.0.0.0 to let other devices on the LAN open
 it too; like port 6464 it has no authentication). SCREEN_PORT changes the port, 6465 by default.
 """
+import json
 import os
 import queue
 import re
@@ -25,7 +27,8 @@ from pathlib import Path
 from config import HOME
 
 PAGE = Path(__file__).resolve().parent.parent / "screen" / "index.html"
-SHOWN = (b"AF", b"AC", b"AL", b"AT", b"AX")   # what the page understands
+APP = PAGE.with_name("app.html")
+SHOWN = (b"AF", b"AC", b"AL", b"AT", b"AX", b"AA")   # what the page understands
 KEYS = b"TSPNE"                         # what it may send back (N another song, E the song ended)
 
 
@@ -52,6 +55,12 @@ class Screens:
         # keys from the page arrive here, where the server's main loop is already looking
         self.keys_r, self.keys_w = socket.socketpair()
         self.keys_r.setblocking(False)
+        # and requests from the app (appapi.py) wait here for the same loop
+        self.ctl_r, self.ctl_w = socket.socketpair()
+        self.ctl_r.setblocking(False)
+        self.todo: queue.Queue = queue.Queue()
+        self.status = lambda: {}        # serve.py: what the app shows
+        self.aa = b"AA\x01"             # whether the screen has the face
 
     def count(self) -> int:
         with self.lock:
@@ -68,6 +77,30 @@ class Screens:
                 v.put(data)
             self.viewers = [v for v in self.viewers if v.alive]
 
+    def set_active(self, on: bool) -> None:
+        """Tell the pages whether the face is theirs."""
+        self.aa = b"AA" + bytes([1 if on else 0])
+        self.broadcast(self.aa)
+
+    def control(self, kind: str, arg: str = "") -> None:
+        self.todo.put((kind, arg))
+        try:
+            self.ctl_w.send(b"x")
+        except OSError:
+            pass
+
+    def commands(self) -> list:
+        try:
+            self.ctl_r.recv(256)
+        except OSError:
+            pass
+        out = []
+        while True:
+            try:
+                out.append(self.todo.get_nowait())
+            except queue.Empty:
+                return out
+
     def keys(self) -> bytes:
         try:
             return self.keys_r.recv(64)
@@ -77,6 +110,7 @@ class Screens:
     def add(self) -> Viewer:
         v = Viewer()
         with self.lock:
+            v.put(self.aa)
             if self.who:
                 v.put(self.who)
             self.viewers.append(v)
@@ -113,6 +147,8 @@ class Screens:
                         self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
                     except OSError:
                         self.reply(404, b"screen/index.html is missing")
+                elif path == "/favicon.ico":
+                    self.reply(204)
                 elif path == "/board.jpg":          # a photo of a real board (bot board)
                     try:
                         self.reply(200, (HOME / "board.jpg").read_bytes(), "image/jpeg")
@@ -122,8 +158,30 @@ class Screens:
                     self.song(path[7:])
                 elif path == "/stream":
                     self.stream()
+                elif path in ("/app", "/app/"):
+                    try:
+                        self.reply(200, APP.read_bytes(), "text/html; charset=utf-8")
+                    except OSError:
+                        self.reply(404, b"screen/app.html is missing")
+                elif path.startswith("/api/"):
+                    self.api("GET")
                 else:
                     self.reply(404)
+
+            def api(self, method: str) -> None:
+                """The config app's calls (appapi.py): this machine only, unless APP_LAN=1."""
+                import appapi
+                lan = os.environ.get("APP_LAN") == "1"
+                host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+                if not lan and (self.client_address[0] not in ("127.0.0.1", "::1")
+                                or host not in ("localhost", "127.0.0.1", "::1")):
+                    return self.reply(403, b"the app opens on this machine only (APP_LAN=1 to change that)")
+                if method != "GET" and self.headers.get("X-Facey") != "1":
+                    return self.reply(403)
+                size = min(int(self.headers.get("Content-Length") or 0), 1_000_000)
+                body = self.rfile.read(size) if size else b""
+                code, out = appapi.handle(method, self.path, body, screens)
+                self.reply(code, json.dumps(out).encode(), "application/json")
 
             def song(self, number: str) -> None:
                 file = screens.resolve(int(number)) if number.isdigit() else None
@@ -175,7 +233,15 @@ class Screens:
                 finally:
                     screens.remove(v)
 
+            def do_PUT(self) -> None:
+                self.api("PUT") if self.path.startswith("/api/") else self.reply(404)
+
+            def do_DELETE(self) -> None:
+                self.api("DELETE") if self.path.startswith("/api/") else self.reply(404)
+
             def do_POST(self) -> None:
+                if self.path.startswith("/api/"):
+                    return self.api("POST")
                 # a page from another site cannot add this header without our say-so
                 if self.path != "/key" or self.headers.get("X-Facey") != "1":
                     return self.reply(403)
