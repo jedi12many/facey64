@@ -26,6 +26,7 @@ need=()
 command -v ffmpeg >/dev/null || need+=(ffmpeg)
 command -v arecord >/dev/null || need+=(alsa-utils)
 command -v xdg-open >/dev/null || need+=(xdg-utils)
+command -v espeak-ng >/dev/null || need+=(espeak-ng)     # the digital voice (# synth: amiga)
 python3 -c 'import ensurepip' 2>/dev/null || need+=(python3-venv)
 if (( ${#need[@]} )); then
     echo "installing: ${need[*]}"

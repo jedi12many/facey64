@@ -7,6 +7,8 @@ come with the code (server/persona*.txt). A file may start with settings:
     # pitch: 1.1                above 1 is brighter, below 1 is deeper
     # hello: What ho!           said when you switch to this character
     # face: robot               the robot's face; the default is the original (classic)
+    # synth: amiga              a 1980s speech synthesizer (needs espeak-ng); "amiga m7" picks its voice:
+    #                           m1-m7 men, f1-f5 women, croak
     # robot: 1                  a robot voice: 1 buzzy, 2 deeper, 3 thin and high; 0 or none is off
 """
 import os
@@ -17,7 +19,7 @@ from config import HOME
 
 BUNDLED = Path(__file__).parent
 MINE = HOME / "characters"
-HEADER = re.compile(r"#\s*(voice|pitch|hello|robot|face)\s*:\s*(.*)", re.IGNORECASE)
+HEADER = re.compile(r"#\s*(voice|pitch|hello|robot|face|synth)\s*:\s*(.*)", re.IGNORECASE)
 
 
 def _files() -> dict:
@@ -72,6 +74,12 @@ def face(name: str) -> str:
 def robot(name: str) -> int:
     value = _pick(name, "robot", "ROBOT", "0")
     return int(value) if value.isdigit() and int(value) in (1, 2, 3) else 0
+
+
+def synth(name: str) -> tuple[str, str]:
+    """("amiga", "m3") for the digital voice and its espeak variant, or ("piper", "")."""
+    kind, _, variant = _pick(name, "synth", "SYNTH", "").lower().partition(" ")
+    return ("amiga", variant.strip() or "m3") if kind == "amiga" else ("piper", "")
 
 
 def hello(name: str) -> str:

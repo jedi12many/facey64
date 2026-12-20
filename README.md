@@ -63,7 +63,7 @@ a few spellings (facey, fasey, fizzy, pacey) are accepted.
 
 ## Make your own characters
 
-Four come with it: the tenant, Monty, Juno (a bright, playful woman with the `en_US-amy-medium` voice, which `install.sh` downloads) and Bit, a literal-minded robot with a robot voice.
+Four come with it: the tenant, Monty, Juno (a bright, playful woman with the `en_US-amy-medium` voice, which `install.sh` downloads) and Bit, a literal-minded robot with a digital voice like an early home-computer speech synthesizer.
 
 | Command | Does |
 |---|---|
@@ -72,7 +72,7 @@ Four come with it: the tenant, Monty, Juno (a bright, playful woman with the `en
 | `bot voice en_US-ryan-low` | download another Piper voice |
 
 Each is a text file in `~/.facey64/characters/`, so updates never overwrite
-it. The optional lines at the top pick its voice, pitch, greeting, face and whether it sounds like a robot (`# robot: 1`, or 2 for deeper, 3 for thin and high; the effect is made with ffmpeg, so there is nothing to install); the rest
+it. The optional lines at the top pick its voice, pitch, greeting, face and whether it sounds like a robot (`# robot: 1`, or 2 for deeper, 3 for thin and high; the effect is made with ffmpeg, so there is nothing to install). `# synth: amiga` swaps Piper for a formant speech synthesizer (espeak-ng, which `install.sh` adds; `bot update` runs it), crushed to 7 bits for the 1980s sound, and `# synth: amiga m7` picks another of its voices (m1 to m7 men, f1 to f5 women, croak); the rest
 describes who it is (used when there is an API key). `bot restart`, then press
 `p` on the C64.
 

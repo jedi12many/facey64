@@ -50,7 +50,7 @@ LEAD = bytes(RATE * int(os.environ.get("LEAD_MS", "0")) // 1000)
 ROBOT = {1: (512, 4.5), 2: (1024, 3.2), 3: (256, 5.0)}
 
 
-def to_pcm(path: str, pitch: float = 1, robot: int = 0) -> bytes:
+def to_pcm(path: str, pitch: float = 1, robot: int = 0, crush: bool = False) -> bytes:
     # raise the pitch, then restore the speed
     chain = [] if pitch == 1 else [
         f"aresample=22050,asetrate={round(22050 * pitch)},atempo={1 / pitch}"]
@@ -58,6 +58,9 @@ def to_pcm(path: str, pitch: float = 1, robot: int = 0) -> bytes:
         size, gain = ROBOT[robot]
         chain += [f"afftfilt=real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)'"
                   f":win_size={size}:overlap=0.75", f"volume={gain}", "alimiter=limit=0.95"]
+    if crush:       # a narrow band and 7 bits, with every other sample held: the sound of an early sound chip
+        chain += ["highpass=f=140", "lowpass=f=3600", "acrusher=bits=7:mode=lin:samples=2:aa=0:mix=1",
+                  "volume=2.2", "alimiter=limit=0.95"]
     shift = ["-af", ",".join(chain)] if chain else []
     return subprocess.run(
         ["ffmpeg", "-v", "error", "-i", path, *shift, "-ac", "1",
@@ -70,6 +73,8 @@ _voices = {}
 
 def load_voice(persona: str = ""):
     """Load each Piper voice once; loading it per line is slow."""
+    if characters.synth(persona or "tenant")[0] == "amiga":
+        return None                     # espeak-ng makes that one, line by line
     model = characters.voice(persona or "tenant")
     if not model:
         raise RuntimeError("PIPER_MODEL is not set")
@@ -85,11 +90,20 @@ def speak(text: str, persona: str = "") -> bytes:
     voice = load_voice(persona)
     # above 1 is brighter, below 1 is deeper
     pitch = characters.pitch(persona or "tenant")
+    kind, variant = characters.synth(persona or "tenant")
     with tempfile.TemporaryDirectory() as tmp:
         path = str(Path(tmp) / "say.wav")
-        with wave.open(path, "wb") as wav:
-            voice.synthesize_wav(text, wav)
-        return to_pcm(path, pitch, characters.robot(persona or "tenant"))
+        if kind == "amiga":
+            try:
+                subprocess.run(["espeak-ng", "-v", f"en-us+{variant}", "-s", "148", "-p", "28", "-a", "150",
+                                "-g", "1", "-w", path, "--stdin"], input=text.encode("utf-8"),
+                               check=True, capture_output=True)
+            except FileNotFoundError:
+                raise RuntimeError("espeak-ng is not installed: sudo apt install espeak-ng") from None
+        else:
+            with wave.open(path, "wb") as wav:
+                voice.synthesize_wav(text, wav)
+        return to_pcm(path, pitch, characters.robot(persona or "tenant"), kind == "amiga")
 
 
 def mouth_levels(pcm: bytes) -> bytes:
