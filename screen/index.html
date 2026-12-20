@@ -85,7 +85,7 @@ function makePiece(extra, u, v) {
   const dx = u - .5, dy = v - .5, d = Math.hypot(dx, dy) || .01;
   const ang = Math.atan2(dy, dx) + (R() - .5) * .9;
   const p = Object.assign({
-    a: 0, k: 0,                        // 0 board, 1 face / 0 together, 1 flung out
+    a: 0, k: 0, o: 0,                  // 0 board, 1 face / 0 together, 1 flung out / 1 orbiting
     ra: 1.6 + R() * 1.8, rk: 2 + R() * 2.5, delay: d * .7 + R() * .25,
     dir: [Math.cos(ang), Math.sin(ang)], far: 70 + R() * 170,
     spin: (R() - .5) * 2.4, ph: R() * 6.28, wob: 8 + R() * 22,
@@ -185,11 +185,13 @@ const F = {                      // what the face is doing right now, eased towa
 let state = "idle";              // idle, listening, thinking, talking, ready
 let stateAt = 0, lastActive = 0;
 let owner = true, conn = false, who = "", faceKind = 1;
-const target = { a: 0, k: 0, at: 0 };
+const target = { a: 0, k: 0, o: 0, at: 0 };
+const ORBIT = Q.get("orbit") !== "0";        // ?orbit=0 puts the plates back as a still head
+let orbitAmt = 0;
 const segs = [];                 // speech being played: {t0, t1, levels, mood, fx}
 let dancing = false, audio = null, queueEnd = 0, queueLive = false, soundLocked = false;
 
-function setTarget(a, k) { target.a = a; target.k = k; target.at = now; }
+function setTarget(a, k) { target.a = a; target.k = k; target.o = ORBIT && a > 0 ? 1 : 0; target.at = now; }
 function setState(s) {
   if (s === state) return;
   state = s; stateAt = now;
@@ -569,6 +571,18 @@ function placePiece(p) {                       // gives position scale and spin 
   const wob = [Math.sin(now * .9 + p.ph) * p.wob, Math.cos(now * .7 + p.ph * 1.3) * p.wob];
   return { ea, k, off: [(p.dir[0] * p.far + wob[0]) * k, (p.dir[1] * p.far + wob[1]) * k], rot: p.spin * k + Math.sin(now * .5 + p.ph) * .15 * k };
 }
+// The plates never settle: each circles the face's centre, the inner ones faster, all in one direction, so that
+// the shards flow like a slow whirlpool. The eyes, mouth and the other lit parts stay where they are, on top.
+const CEN = headPt(.5, .5), EX = 1.5;
+function orbitOf(p) {
+  if (!p.ob) {
+    const h = headPt(p.mu, p.mv), nx = (h[0] - CEN[0]) / EX, ny = h[1] - CEN[1], r0 = Math.hypot(nx, ny);
+    p.ob = { a0: Math.atan2(ny, nx), r: 95 + r0 * 1.25 + (p.ph % 1) * 40 };
+    p.ob.w = .16 + .75 / (1 + p.ob.r / 130);
+  }
+  const o = p.ob, th = o.a0 + now * o.w, r = o.r * (1 + p.k * .7) + Math.sin(now * .7 + p.ph) * 12;
+  return { x: CEN[0] + Math.cos(th) * r * EX, y: CEN[1] + Math.sin(th) * r, rot: (th - o.a0) * .35 + Math.sin(now * .5 + p.ph) * .3 };
+}
 // a plate of the photo: its corners (in board coordinates) cut into triangles, each drawn from the photo with its own stretch
 function drawTri(a, b, c) {
   const [d0, d1, d2] = [a.d, b.d, c.d], [s0, s1, s2] = [a.s, b.s, c.s];
@@ -603,12 +617,15 @@ function drawTextured(c, map) {
   }
 }
 function drawPlate(p) {
-  const { ea, off, rot } = placePiece(p);
+  let { ea, off, rot } = placePiece(p);
   const bc = boardPt(p.mu, p.mv), hc = headPt(p.mu, p.mv), cen = [lerp(bc[0], hc[0], ea), lerp(bc[1], hc[1], ea)];
+  const ow = p.o > .002 ? smooth(p.o) : 0;
+  let put = [cen[0] + off[0], cen[1] + off[1]];
+  if (ow) { const ob = orbitOf(p); put = [lerp(put[0], ob.x, ow), lerp(put[1], ob.y, ow)]; rot += ob.rot * ow; }
   const co = Math.cos(rot), si = Math.sin(rot), c = p.c;
   const map = (u, v) => {
     const b = boardPt(u, v), h = headPt(u, v), dx = lerp(b[0], h[0], ea) - cen[0], dy = lerp(b[1], h[1], ea) - cen[1];
-    return [cen[0] + dx * co - dy * si + off[0], cen[1] + dx * si + dy * co + off[1]];
+    return [put[0] + dx * co - dy * si, put[1] + dx * si + dy * co];
   };
   const bil = (s, t) => {
     const u0 = lerp(c[0][0], c[1][0], s), v0 = lerp(c[0][1], c[1][1], s), u1 = lerp(c[3][0], c[2][0], s), v1 = lerp(c[3][1], c[2][1], s);
@@ -712,7 +729,9 @@ function update(dt) {
     if (now - target.at < p.delay && !snapping) continue;
     const da = (target.a - p.a) * (1 - Math.exp(-dt * p.ra)), dk = (target.k - p.k) * (1 - Math.exp(-dt * p.rk));
     p.a += da; p.k += dk; moved += Math.abs(da) + Math.abs(dk);
+    p.o += (target.o - p.o) * (1 - Math.exp(-dt * p.ra * .5));
   }
+  orbitAmt = 0; for (const p of plates) orbitAmt += p.o; orbitAmt /= plates.length || 1;
   activity = lerp(activity, moved / pieces.length * 60, 1 - Math.exp(-dt * 6));
 
   // the speech that is playing
@@ -771,6 +790,14 @@ function background() {
   cx.setTransform(sc, 0, 0, sc, ox, oy);
   const g = cx.createRadialGradient(960, 540, 60, 960, 540, 900); g.addColorStop(0, rgba(F.col, .08 + F.level * .06)); g.addColorStop(.5, "rgba(10,30,50,.18)"); g.addColorStop(1, "rgba(0,0,0,0)");
   cx.fillStyle = g; cx.fillRect(-ox / sc, -oy / sc, cv.width / sc, cv.height / sc);
+  if (orbitAmt > .01) {                   // a dim core for the circling plates, and the face on it
+    const a = smooth(orbitAmt), r = 330;
+    cx.save(); cx.translate(CEN[0], CEN[1]); cx.scale(1.35, 1);
+    const core = cx.createRadialGradient(0, 0, 20, 0, 0, r);
+    core.addColorStop(0, `rgba(4,12,20,${.95 * a})`); core.addColorStop(.7, `rgba(6,22,32,${.8 * a})`);
+    core.addColorStop(.92, rgba(F.col, (.1 + F.level * .12 + energy * .05) * a)); core.addColorStop(1, "rgba(0,0,0,0)");
+    cx.fillStyle = core; cx.beginPath(); cx.arc(0, 0, r, 0, 6.2832); cx.fill(); cx.restore();
+  }
   cx.strokeStyle = "rgba(90,160,200,.06)"; cx.lineWidth = 1; cx.beginPath();
   for (let x = 0; x <= W; x += 60) { cx.moveTo(x, 0); cx.lineTo(x, H); }
   for (let y = 0; y <= H; y += 60) { cx.moveTo(0, y); cx.lineTo(W, y); }
@@ -866,7 +893,7 @@ function frame(ts) {
 // a way to drive it from a test or the console: facey.show("listening"), facey.mood(1), facey.say(...)
 let debugClock = null;
 window.facey = {
-  show(s, instant) { setState(s); if (instant) { snapping = true; update(.016); for (const p of pieces) { p.a = target.a; p.k = target.k; } snapping = false; } },
+  show(s, instant) { setState(s); if (instant) { snapping = true; update(.016); for (const p of pieces) { p.a = target.a; p.k = target.k; p.o = target.o; } snapping = false; } },
   mood(i) { F.mood = i; for (const s of segs) s.mood = i; },
   level(v) { F.open = v; },
   fx(n) { fxNow = n; fxUntil = now + 3; fxTick = 0; if (n === 4) glitchUntil = now + 1.4; },

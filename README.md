@@ -106,7 +106,7 @@ speakers. It gets exactly what the C64 gets, so both can run at once.
 or open `http://127.0.0.1:6465/` in any browser. Space (or a click, or the A or B button of a gamepad)
 starts and stops talking, `p` is the next character, `f` is full screen. `?idle=SECONDS` in the
 address sets how long the face stays up before it folds back into a board (90; 0 is never), `?hud=0`
-hides the text at the bottom. The board can be a real one: `bot board photo.jpg` (or `bot board photo.jpg X Y
+hides the text at the bottom. While the face is up, the plates keep circling its centre like a slow whirlpool, with the eyes, mouth and other parts on top (`?orbit=0` makes them a still head again). The board can be a real one: `bot board photo.jpg` (or `bot board photo.jpg X Y
 WIDTH HEIGHT` to choose the part, in pixels, 3 wide to 4 high) puts a photo of a motherboard at
 `~/.facey64/board.jpg`, and the plates of the face are then cut from it; `bot board off` goes back
 to the drawn one. The photo stays on the mini PC; it is not part of the repository. The C64 is only touched when you give it the face.
