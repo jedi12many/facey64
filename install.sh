@@ -95,11 +95,10 @@ LOCATION=$place
 # if the tune cuts in on him)
 #MUSIC_MINUTES=5
 #MUSIC_DELAY=3
-# AUTOLAUNCH=0
+# 0: do not start the C64 program when you give the face to the C64 (bot launch does it by hand)
+# AUTOLAUNCH=1
 # your own songs, offered to the characters while a screen page is open (bot screen)
 #MUSIC_DIR=~/Music
-# which face is active until you choose one in the app or with bot face: c64 or screen
-#FACE_DEVICE=c64
 # the face on the mini PC's own screen (bot screen): SCREEN=0 turns it off
 #SCREEN_PORT=6465
 #SCREEN_HOST=127.0.0.1

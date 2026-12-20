@@ -148,7 +148,6 @@ def split_tags(line: str) -> tuple[int | None, int, str]:
 
 
 TALK, DONE, NEXT, ANOTHER, ENDED = b"T", b"S", b"P", b"N", b"E"      # sent by the C64
-FACE_FILE = config.HOME / "face"        # which face is active: c64 or screen
 
 
 def make_ears():
@@ -220,13 +219,9 @@ def main() -> None:
 
         # Only one face is active at a time: the C64's or the mini PC's screen. The other still
         # does what it is told with music (SID tunes on the C64, songs on the page).
-        try:
-            active = FACE_FILE.read_text().strip()
-        except OSError:
-            active = ""
-        if active not in ("c64", "screen"):
-            active = os.environ.get("FACE_DEVICE", "c64") if os.environ.get("FACE_DEVICE") in ("c64", "screen") else "c64"
-        screens.set_active(active == "screen")
+        # It always starts on this machine's screen; the C64 only loads the face when it is given it.
+        active = "screen"
+        screens.set_active(True)
 
         def faces() -> bool:
             return bool(client) if active == "c64" else bool(screens.count())
@@ -272,7 +267,8 @@ def main() -> None:
                     print(f"error: {e}")
                     return
                 back = threading.Timer(
-                    float(os.environ.get("MUSIC_MINUTES", "5")) * 60, start_c64)
+                    float(os.environ.get("MUSIC_MINUTES", "5")) * 60,
+                    lambda: start_c64() if active == "c64" else None)
                 back.daemon = True
                 timers.append(back)
                 back.start()
@@ -539,11 +535,9 @@ def main() -> None:
             if ears:
                 ears.cancel()
             active = name
-            try:
-                FACE_FILE.write_text(name + "\n")
-            except OSError as e:
-                print(f"could not remember the face: {e}")
             screens.set_active(name == "screen")
+            if name == "c64" and not client and os.environ.get("C64U_IP") and os.environ.get("AUTOLAUNCH", "1") != "0":
+                threading.Thread(target=start_c64, daemon=True).start()      # it is asked for, so start it
             print(f"the face is now on the {'mini PC screen' if name == 'screen' else 'C64'}")
             show_who()
 
@@ -593,10 +587,7 @@ def main() -> None:
             except Exception as e:
                 print(f"app: {kind}: {e}")
 
-        if os.environ.get("C64U_IP") and os.environ.get("AUTOLAUNCH", "1") != "0":
-            start_c64()
-        else:
-            print("start face.prg on the C64")
+        print("the face is on this machine's screen; give it to the C64 in the app (bot app) or with: bot face c64")
 
         show_who()                      # so that a page that opens knows who is here
         print(prompt, end="", flush=True)

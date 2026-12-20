@@ -109,7 +109,7 @@ address sets how long the face stays up before it folds back into a board (90; 0
 hides the text at the bottom. The board can be a real one: `bot board photo.jpg` (or `bot board photo.jpg X Y
 WIDTH HEIGHT` to choose the part, in pixels, 3 wide to 4 high) puts a photo of a motherboard at
 `~/.facey64/board.jpg`, and the plates of the face are then cut from it; `bot board off` goes back
-to the drawn one. The photo stays on the mini PC; it is not part of the repository. To use only the screen, set `AUTOLAUNCH=0` so that the server does not start the C64 program.
+to the drawn one. The photo stays on the mini PC; it is not part of the repository. The C64 is only touched when you give it the face.
 The page cannot play SID tunes, so those still go to the C64 (see below), but it plays your own music (next
 section). Settings: `SCREEN=0` turns
 it off, `SCREEN_PORT` (6465), and `SCREEN_HOST=0.0.0.0` to open it from another device on your LAN
@@ -121,8 +121,10 @@ The C64 and the mini PC's screen can both be connected, but only one has the fac
 speech, the characters and the listening state, and only its keys talk to him. The other waits (the screen
 page shows the idle board, "standby"), and still plays music when he picks some: SID tunes on the C64, your
 own songs on the screen page. Choose with the buttons at the top of the app, or `bot face c64` / `bot face
-screen`; the choice is remembered in `~/.facey64/face`. Until you choose, `FACE_DEVICE` (c64 or screen,
-default c64) decides.
+screen`. It always starts with the face on the mini PC's screen, and nothing is loaded on the C64 until you
+give it the face: then the server starts the C64 program on the Ultimate if it is not running (`AUTOLAUNCH=0`
+stops that; start it yourself with `bot launch`). Giving the face back to the screen leaves the C64 program
+running (it still plays SID tunes); `bot launch` can reload it.
 
 The app is at `http://localhost:6465/app` on the mini PC (`bot app` opens it):
 - **Face**: the face itself, in the app (the same page `bot screen` shows full screen). Click it to talk, or press space. It stays loaded while you use the other tabs.

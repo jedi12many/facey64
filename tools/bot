@@ -50,7 +50,7 @@ case "${1:-help}" in
              curl -fsS -X POST -H "X-Facey: 1" -H "Content-Type: application/json" -d "{\"face\":\"$2\"}" \
                  "http://127.0.0.1:${port:-6465}/api/face" >/dev/null \
                  && echo "the face is now on the $2" \
-                 || { mkdir -p "$data"; echo "$2" > "$data/face"; echo "the server is not running; $2 will have the face when it starts"; } ;;
+                 || echo "the server is not running (bot start); it always starts with the face on the screen" ;;
     app)     # the control app: status, settings, characters, music, memory
              port="$(sed -n 's/^SCREEN_PORT=//p' "$data/config" 2>/dev/null | tail -n 1 || true)"
              url="http://localhost:${port:-6465}/app"

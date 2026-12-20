@@ -28,13 +28,12 @@ KEY = re.compile(r"^[A-Z][A-Z0-9_]*$")
 # group, setting, label, kind, default, help. kind: text, number, bool (1/0), choice:a|b
 SETTINGS = [
     ("Machines", "C64U_IP", "C64 Ultimate address", "text", "", "Where the Ultimate is on your network."),
-    ("Machines", "AUTOLAUNCH", "Start the C64 program itself", "bool", "1", "Run face.prg on the Ultimate when the server starts (also keeps the C64 ready as a music box when the screen has the face)."),
+    ("Machines", "AUTOLAUNCH", "Start the C64 program when it gets the face", "bool", "1", "When you give the face to the C64 (and it is not connected), run face.prg on the Ultimate. 0 means you start it yourself (bot launch). It is never started at boot."),
     ("Machines", "PORT", "C64 port", "number", "6464", "The port the C64 program connects to."),
     ("Machines", "SCREEN", "Face on this machine's screen", "bool", "1", "0 turns the screen page and this app off."),
     ("Machines", "SCREEN_PORT", "Screen and app port", "number", "6465", ""),
     ("Machines", "SCREEN_HOST", "Screen page listens on", "text", "127.0.0.1", "0.0.0.0 lets other devices on your network open the screen page. There is no login."),
     ("Machines", "APP_LAN", "Open this app from other devices", "bool", "0", "Only with SCREEN_HOST=0.0.0.0. Anyone on your network could then change these settings."),
-    ("Machines", "FACE_DEVICE", "Face at first start", "choice:c64|screen", "c64", "Which face is active until you choose one (your choice is remembered)."),
     ("Character", "PERSONA", "Character at start", "text", "tenant", "monty, tenant, juno, bit, or one of yours."),
     ("Character", "STYLE", "Makeover", "choice:|facey77", "", "facey77 gives everything the 1977 look."),
     ("Character", "LOCATION", "Where you live", "text", "", "Town or ZIP, for weather questions."),
