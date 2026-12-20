@@ -49,6 +49,16 @@
 </header>
 <main>
 
+<section id="face">
+  <div class="row" style="margin-bottom:10px">
+    <span id="facenote" style="color:var(--dim);flex:1"></span>
+    <button class="b" id="fs">Full screen</button>
+    <button class="b" id="popout">Own window</button>
+  </div>
+  <iframe id="faceframe" allow="autoplay; fullscreen" style="width:100%;aspect-ratio:16/9;border:1px solid var(--line);border-radius:10px;background:#000"></iframe>
+  <small class="h">Click the face to talk (or press space), p for the next character, f for full screen. It stays loaded while you use the other tabs, so music keeps playing.</small>
+</section>
+
 <section id="status">
   <h2>Who has the face</h2>
   <div class="card">
@@ -148,7 +158,7 @@ async function api(method, path, body) {
 const post = (p, b) => api("POST", p, b).catch(e => { toast(e.message, true); throw e; });
 
 // ---- tabs
-const TABS = [["status", "Status"], ["settings", "Settings"], ["characters", "Characters"], ["library", "Library"], ["memory", "Memory"]];
+const TABS = [["face", "Face"], ["status", "Status"], ["settings", "Settings"], ["characters", "Characters"], ["library", "Library"], ["memory", "Memory"]];
 const loaded = {};
 function show(id) {
   for (const [k] of TABS) { $(k).classList.toggle("on", k === id); $("tab-" + k).classList.toggle("on", k === id); }
@@ -176,6 +186,7 @@ async function refresh() {
     ["SID player", esc(S.music_mode) + (S.autoplay ? ", carries on with the next" : "")],
   ].map(([k, v]) => `<div class="row" style="padding:3px 0"><span style="width:160px;color:var(--dim)">${k}</span><span>${v}</span></div>`).join("");
   $("restart").disabled = false;
+  $("facenote").textContent = S.face === "screen" ? "The screen has the face." : "The C64 has the face: this one waits and plays music. Switch on the Status tab.";
 }
 $("chars").onclick = e => { const n = e.target.dataset.n; if (n) post("persona", { name: n }).then(() => { toast("Switching to " + n); setTimeout(refresh, 700); }); };
 for (const f of ["c64", "screen"]) $("f-" + f).onclick = () => post("face", { face: f }).then(() => { toast("The face goes to the " + (f === "c64" ? "C64" : "mini PC screen")); setTimeout(refresh, 500); });
@@ -188,7 +199,7 @@ $("restart").onclick = async () => {
   const r = await post("restart", {}); $("restartnote").textContent = r.ok ? "Restarting…" : r.error;
 };
 async function log() { try { const r = await api("GET", "log?n=60"); const p = $("log"); const end = p.scrollTop + p.clientHeight >= p.scrollHeight - 20; p.textContent = r.text; if (end) p.scrollTop = p.scrollHeight; } catch (e) {} }
-setInterval(() => { if ($("status").classList.contains("on")) { refresh(); log(); } }, 2500);
+setInterval(() => { if ($("status").classList.contains("on") || $("face").classList.contains("on")) { refresh(); log(); } }, 2500);
 
 // ---- settings
 let SET = null;
@@ -288,9 +299,11 @@ async function loadMem() {
 $("memsave").onclick = () => api("PUT", "files/memory", { text: $("mem").value }).then(() => toast("Saved")).catch(e => toast(e.message, true));
 $("sitesave").onclick = () => api("PUT", "files/sites", { text: $("sites").value }).then(() => toast("Saved")).catch(e => toast(e.message, true));
 
-const LOAD = { settings: loadSettings, characters: () => loadChars(), library: loadLib, memory: loadMem };
+$("fs").onclick = () => $("faceframe").requestFullscreen && $("faceframe").requestFullscreen();
+$("popout").onclick = () => window.open("/", "facey-face", "width=1280,height=760");
+const LOAD = { face: () => { $("faceframe").src = "/"; }, settings: loadSettings, characters: () => loadChars(), library: loadLib, memory: loadMem };
 refresh(); log();
-show(TABS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : "status");
+show(TABS.some(t => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : "face");
 </script>
 </body>
 </html>
