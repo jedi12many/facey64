@@ -5,6 +5,7 @@ its mouth positions and mood, the active character, and the wake word's listenin
 plays the speech itself. Tunes are not sent: the page cannot play them, so they stay with the C64.
 
     GET  /          the page (screen/index.html)
+    GET  /board.jpg a photo of a board for the face to be made from, if ~/.facey64/board.jpg exists
     GET  /stream    the messages, as they happen, until the page goes away
     POST /key       one letter from the page: T start listening, S stop, P next character
 
@@ -17,6 +18,8 @@ import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from config import HOME
 
 PAGE = Path(__file__).resolve().parent.parent / "screen" / "index.html"
 SHOWN = (b"AF", b"AC", b"AL")           # what the page understands
@@ -106,6 +109,11 @@ class Screens:
                         self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
                     except OSError:
                         self.reply(404, b"screen/index.html is missing")
+                elif path == "/board.jpg":          # a photo of a real board (bot board)
+                    try:
+                        self.reply(200, (HOME / "board.jpg").read_bytes(), "image/jpeg")
+                    except OSError:
+                        self.reply(404)
                 elif path == "/stream":
                     self.stream()
                 else:

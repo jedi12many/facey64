@@ -28,6 +28,19 @@ case "${1:-help}" in
     sids)    exec "$repo/.venv/bin/python" "$repo/server/music.py" scan ;;
     launch)  exec "$repo/.venv/bin/python" "$repo/server/launch.py" "${@:2}" ;;
     config)  "${EDITOR:-nano}" "$HOME/.facey64/config" ;;
+    board)   # a photo of a real board for the face to be made from (bot screen shows it)
+             case "${2:-}" in
+                 off) rm -f "$data/board.jpg"; echo "back to the drawn board" ;;
+                 "") echo "usage: bot board PHOTO [X Y WIDTH HEIGHT]    or: bot board off"
+                     echo "A photo of a motherboard, cropped to 3 wide by 4 high (the head's shape) around the part you"
+                     echo "want; without X Y WIDTH HEIGHT (pixels) it crops the middle. Then reload the page (F5)." ;;
+                 *) [[ -f "$2" ]] || { echo "no file $2"; exit 1; }
+                    mkdir -p "$data"
+                    if [[ -n "${6:-}" ]]; then crop="crop=$5:$6:$3:$4"
+                    else crop="crop=w='min(iw,ih*0.757)':h='min(ih,iw/0.757)'"; fi
+                    ffmpeg -v error -y -i "$2" -vf "$crop,scale=800:-2" -q:v 3 "$data/board.jpg" \
+                        && echo "saved $data/board.jpg; reload the page (F5) to see it" ;;
+             esac ;;
     screen)  # the face on this machine's screen, full screen, in a browser of its own
              port="$(sed -n 's/^SCREEN_PORT=//p' "$data/config" 2>/dev/null | tail -n 1 || true)"
              url="http://127.0.0.1:${port:-6465}/"
@@ -61,5 +74,5 @@ TEMPLATE
     update)  git -C "$repo" pull --ff-only
              "$repo/install.sh"
              desktop_env; systemctl --user restart $unit ;;
-    *)       echo "usage: bot start|stop|restart|status|logs|run|launch [facey77]|screen|sids|config|new NAME|edit NAME|voice NAME|update" ;;
+    *)       echo "usage: bot start|stop|restart|status|logs|run|launch [facey77]|screen|board PHOTO|sids|config|new NAME|edit NAME|voice NAME|update" ;;
 esac

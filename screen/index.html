@@ -71,6 +71,13 @@ function headPt(u, v) {
   return [x, HEAD.top + v * HEAD.h + e * e * (dome - chin)];
 }
 
+// ---------------------------------------------------------------- a photo of a real board, if there is one
+// ~/.facey64/board.jpg (see `bot board`): the plates then show it, and the parts it already has are left out
+let tex = null;
+{ const img = new Image();
+  img.onload = () => { tex = img; };
+  img.src = "board.jpg?" + Date.now(); }
+
 // ---------------------------------------------------------------- the parts
 const R = rng(1964);
 const pieces = [];          // everything that moves: plates and modules
@@ -138,14 +145,14 @@ const CHIPS = [["6510", .18, .15, 74, 50], ["6581", .82, .15, 74, 50], ["CIA", .
   ["VIC-II", .2, .58, 86, 56], ["KERNAL", .8, .58, 86, 56], ["SID", .33, .885, 66, 44], ["ROM", .67, .885, 66, 44],
   ["74LS", .13, .45, 40, 30], ["74LS", .87, .45, 40, 30]];
 for (const [label, u, v, w, h] of CHIPS)
-  addMod({ t: "chip", label, u, v, bw: w, bh: h, hw: w * 1.1, hh: h * 1.1, rot0: R() < .3 ? Math.PI / 2 : 0, pins: Math.max(3, w / 11 | 0) });
+  addMod({ deco: true, t: "chip", label, u, v, bw: w, bh: h, hw: w * 1.1, hh: h * 1.1, rot0: R() < .3 ? Math.PI / 2 : 0, pins: Math.max(3, w / 11 | 0) });
 for (const [u, v, c] of [[.9, .36, "#ffd23f"], [.9, .4, "#38e07b"], [.9, .44, "#ff4a4a"], [.9, .48, "#ff9d2e"]])
   addMod({ t: "led", u, v, color: hex(c), bw: 14, bh: 14, hw: 14, hh: 14 });
-addMod({ t: "xtal", u: .14, v: .7, bw: 40, bh: 20, hw: 44, hh: 22, label: "16.000" });
-addMod({ t: "header", u: .07, v: .62, bw: 22, bh: 96, hw: 22, hh: 96 });
-for (const [u, v] of [[.12, .8], [.88, .78], [.5, .64]]) addMod({ t: "cap", u, v, bw: 24, bh: 24, hw: 26, hh: 26 });
-addMod({ t: "silk", u: .2, v: .045, bw: 120, bh: 20, hw: 120, hh: 20, label: "FACEY64" });
-addMod({ t: "silk", u: .2, v: .078, bw: 80, bh: 14, hw: 80, hh: 14, label: "REV 1.0", small: true });
+addMod({ deco: true, t: "xtal", u: .14, v: .7, bw: 40, bh: 20, hw: 44, hh: 22, label: "16.000" });
+addMod({ deco: true, t: "header", u: .07, v: .62, bw: 22, bh: 96, hw: 22, hh: 96 });
+for (const [u, v] of [[.12, .8], [.88, .78], [.5, .64]]) addMod({ deco: true, t: "cap", u, v, bw: 24, bh: 24, hw: 26, hh: 26 });
+addMod({ deco: true, t: "silk", u: .2, v: .045, bw: 120, bh: 20, hw: 120, hh: 20, label: "FACEY64" });
+addMod({ deco: true, t: "silk", u: .2, v: .078, bw: 80, bh: 14, hw: 80, hh: 14, label: "REV 1.0", small: true });
 // a scatter of small parts wherever there is room
 const KEEP = [[.5, .115, .2, .07], [.29, .335, .15, .08], [.71, .335, .15, .08], [.5, .5, .06, .1], [.5, .76, .3, .05]];
 const spots = mods.map(m => [m.u, m.v]);
@@ -156,7 +163,7 @@ while (mods.length < 70 && tries++ < 4000) {
   if (spots.some(s => Math.hypot((u - s[0]) * 1.2, v - s[1]) < .045)) continue;
   spots.push([u, v]);
   const tall = R() < .5, kind = R();
-  addMod({ t: kind < .85 ? "smd" : "chip", label: "", u, v, bw: tall ? 8 : 16, bh: tall ? 16 : 8, hw: tall ? 9 : 18, hh: tall ? 18 : 9,
+  addMod({ deco: true, t: kind < .85 ? "smd" : "chip", label: "", u, v, bw: tall ? 8 : 16, bh: tall ? 16 : 8, hw: tall ? 9 : 18, hh: tall ? 18 : 9,
     rot0: 0, tone: R(), pins: 3 });
 }
 mods.sort((p, q) => (p.bw * p.bh) - (q.bw * q.bh));       // small ones are drawn underneath
@@ -505,6 +512,39 @@ function placePiece(p) {                       // gives position scale and spin 
   const wob = [Math.sin(now * .9 + p.ph) * p.wob, Math.cos(now * .7 + p.ph * 1.3) * p.wob];
   return { ea, k, off: [(p.dir[0] * p.far + wob[0]) * k, (p.dir[1] * p.far + wob[1]) * k], rot: p.spin * k + Math.sin(now * .5 + p.ph) * .15 * k };
 }
+// a plate of the photo: its corners (in board coordinates) cut into triangles, each drawn from the photo with its own stretch
+function drawTri(a, b, c) {
+  const [d0, d1, d2] = [a.d, b.d, c.d], [s0, s1, s2] = [a.s, b.s, c.s];
+  const det = (s1[0] - s0[0]) * (s2[1] - s0[1]) - (s2[0] - s0[0]) * (s1[1] - s0[1]);
+  if (Math.abs(det) < 1e-6) return;
+  const A = ((d1[0] - d0[0]) * (s2[1] - s0[1]) - (d2[0] - d0[0]) * (s1[1] - s0[1])) / det;
+  const B = ((d1[1] - d0[1]) * (s2[1] - s0[1]) - (d2[1] - d0[1]) * (s1[1] - s0[1])) / det;
+  const C = ((d2[0] - d0[0]) * (s1[0] - s0[0]) - (d1[0] - d0[0]) * (s2[0] - s0[0])) / det;
+  const D = ((d2[1] - d0[1]) * (s1[0] - s0[0]) - (d1[1] - d0[1]) * (s2[0] - s0[0])) / det;
+  const E = d0[0] - A * s0[0] - C * s0[1], Fv = d0[1] - B * s0[0] - D * s0[1];
+  const gx = (d0[0] + d1[0] + d2[0]) / 3, gy = (d0[1] + d1[1] + d2[1]) / 3;
+  const grow = q => { const dx = q[0] - gx, dy = q[1] - gy, l = Math.hypot(dx, dy) || 1; return [q[0] + dx / l * 1.1, q[1] + dy / l * 1.1]; };
+  const g0 = grow(d0), g1 = grow(d1), g2 = grow(d2);        // a hair larger, so no seams show between triangles
+  cx.save();
+  cx.beginPath(); cx.moveTo(g0[0], g0[1]); cx.lineTo(g1[0], g1[1]); cx.lineTo(g2[0], g2[1]); cx.closePath(); cx.clip();
+  cx.transform(A, B, C, D, E, Fv);
+  const x0 = Math.max(0, Math.floor(Math.min(s0[0], s1[0], s2[0]) - 2)), y0 = Math.max(0, Math.floor(Math.min(s0[1], s1[1], s2[1]) - 2));
+  const x1 = Math.min(tex.width, Math.ceil(Math.max(s0[0], s1[0], s2[0]) + 2)), y1 = Math.min(tex.height, Math.ceil(Math.max(s0[1], s1[1], s2[1]) + 2));
+  if (x1 > x0 && y1 > y0) cx.drawImage(tex, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+  cx.restore();
+}
+function drawTextured(c, map) {
+  const S = 2, V = [];
+  for (let j = 0; j <= S; j++) for (let i = 0; i <= S; i++) {
+    const s = i / S, t = j / S;
+    const u = lerp(lerp(c[0][0], c[1][0], s), lerp(c[3][0], c[2][0], s), t), v = lerp(lerp(c[0][1], c[1][1], s), lerp(c[3][1], c[2][1], s), t);
+    V.push({ d: map(u, v), s: [u * tex.width, v * tex.height] });
+  }
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+    const a = V[j * (S + 1) + i], b = V[j * (S + 1) + i + 1], cc = V[(j + 1) * (S + 1) + i + 1], d = V[(j + 1) * (S + 1) + i];
+    drawTri(a, b, cc); drawTri(a, cc, d);
+  }
+}
 function drawPlate(p) {
   const { ea, off, rot } = placePiece(p);
   const bc = boardPt(p.mu, p.mv), hc = headPt(p.mu, p.mv), cen = [lerp(bc[0], hc[0], ea), lerp(bc[1], hc[1], ea)];
@@ -528,6 +568,7 @@ function drawPlate(p) {
   g.addColorStop(0, `rgb(${base[0] + 8},${base[1] + 12},${base[2] + 8})`); g.addColorStop(1, `rgb(${base[0] - 8},${base[1] - 20},${base[2] - 14})`);
   cx.save(); cx.translate(3, 5); cx.fillStyle = "rgba(0,0,0,.35)"; outline(); cx.fill(); cx.restore();
   cx.fillStyle = g; outline(); cx.fill();
+  if (tex) { drawTextured(c, map); cx.fillStyle = `rgba(0,12,10,${.06 + .14 * p.tone})`; outline(); cx.fill(); } else {
   cx.lineJoin = "round"; cx.lineCap = "round";
   const lines = p.traces.map(tr => tr.map(([s, t]) => bil(s, t)));
   const path = pts => { cx.beginPath(); pts.forEach(([x, y], i) => i ? cx.lineTo(x, y) : cx.moveTo(x, y)); };
@@ -540,8 +581,8 @@ function drawPlate(p) {
     cx.save(); cx.globalCompositeOperation = "lighter"; cx.strokeStyle = rgba(F.col, glow); cx.lineWidth = 1.6;
     for (const pts of lines) { path(pts); cx.stroke(); }
     cx.restore();
-  }
-  cx.strokeStyle = "rgba(2,10,10,.6)"; cx.lineWidth = 1.2; outline(); cx.stroke();
+  } }
+  cx.strokeStyle = tex ? "rgba(2,10,10,.28)" : "rgba(2,10,10,.6)"; cx.lineWidth = 1.2; outline(); cx.stroke();
   if (ea > .3) { cx.save(); cx.globalCompositeOperation = "lighter"; cx.strokeStyle = rgba(F.col, .22 * smooth((ea - .3) / .7)); cx.lineWidth = 1.5; cx.stroke(); cx.restore(); }
   p.center = [cen[0] + off[0], cen[1] + off[1]];
 }
@@ -746,7 +787,7 @@ function frame(ts) {
   update(dt);
   background();
   for (const p of plates) drawPlate(p);
-  for (const m of mods) drawMod(m);
+  for (const m of mods) if (!(tex && m.deco)) drawMod(m);
   sparks(); listeningWaves(); drawFx(); hud();
   glitchPass();
   requestAnimationFrame(frame);

@@ -106,7 +106,10 @@ speakers. It gets exactly what the C64 gets, so both can run at once.
 or open `http://127.0.0.1:6465/` in any browser. Space (or a click, or the A or B button of a gamepad)
 starts and stops talking, `p` is the next character, `f` is full screen. `?idle=SECONDS` in the
 address sets how long the face stays up before it folds back into a board (90; 0 is never), `?hud=0`
-hides the text at the bottom. To use only the screen, set `AUTOLAUNCH=0` so that the server does not start the C64 program.
+hides the text at the bottom. The board can be a real one: `bot board photo.jpg` (or `bot board photo.jpg X Y
+WIDTH HEIGHT` to choose the part, in pixels, 3 wide to 4 high) puts a photo of a motherboard at
+`~/.facey64/board.jpg`, and the plates of the face are then cut from it; `bot board off` goes back
+to the drawn one. The photo stays on the mini PC; it is not part of the repository. To use only the screen, set `AUTOLAUNCH=0` so that the server does not start the C64 program.
 The page cannot play tunes, so those still go to the C64 (see below). Settings: `SCREEN=0` turns
 it off, `SCREEN_PORT` (6465), and `SCREEN_HOST=0.0.0.0` to open it from another device on your LAN
 (there is no authentication, as with port 6464).
