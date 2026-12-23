@@ -79,6 +79,7 @@ LOCATION=$place
 # TENANT_MODEL=claude-haiku-5-5
 # WEB=0
 # SID_ROOT=/USB0/HVSC      where your .sid files are on the Ultimate (then: bot sids)
+# GAMES_ROOT=/SD/GAMES     where your games are on the Ultimate (then: bot games)
 # facey (the default) plays tunes inside his own face; ultimate uses the
 # Ultimate's player, which takes over the machine for a while
 #MUSIC_MODE=facey

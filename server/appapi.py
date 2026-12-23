@@ -47,6 +47,7 @@ SETTINGS = [
     ("Listening", "WAKE_MUSIC", "Listen for it while music plays", "bool", "0", "The mic may hear the music."),
     ("Brain", "TENANT_MODEL", "Model for conversation", "text", "claude-haiku-5-5", "Any Claude model name."),
     ("Brain", "WEB", "Web search", "bool", "1", ""),
+    ("Games", "GAMES_ROOT", "Games and programs on the Ultimate", "text", "/", "Where to look for .prg, disk images and cartridges (then: bot games)."),
     ("Music", "MUSIC_DIR", "Your music folder", "text", "~/Music", "Songs here play on the screen page."),
     ("Music", "MUSIC_AUTOPLAY", "Carry on with the next song", "bool", "1", ""),
     ("Music", "MUSIC_MODE", "SID player", "choice:facey|ultimate", "facey", "facey plays tunes inside his face; ultimate uses the Ultimate's own player."),

@@ -61,6 +61,29 @@ while a tune plays, since the mic would hear the music (`WAKE_MUSIC=1` changes t
 `WAKE=0` turns it off. Whisper may hear the name a little differently each time, so
 a few spellings (facey, fasey, fizzy, pacey) are accepted.
 
+## Loading games
+
+Run `bot games` once (and again after adding more): it lists the `.prg`, `.d64`, `.g64`, `.d71`,
+`.g71`, `.d81` and `.crt` files on the Ultimate (`GAMES_ROOT` narrows it to one folder). Then ask:
+"load Bomberland". This needs an API key.
+
+A name that matches exactly is loaded at once. A name that is only close brings up a box on the face,
+with up to four choices: say "yes", "number two" or "no" (no wake word needed while the box is up),
+press `1`-`4` or `x`, or click a choice on the screen page. The same goes for a tune or song asked for
+by name. The box goes away by itself after 45 seconds.
+
+Speech recognition often turns a game's title into other words ("any bolt" for "anabalt"), so games
+that only sound like what was heard are offered too. Those are never loaded without asking, and
+now and then the box offers something unrelated for a game you don't have.
+
+Cartridges and programs are started by the Ultimate. A disk goes in drive A (switched to 1571 or
+1581 for those images), the C64 is reset, and `LOAD"*",8,1` and `RUN` are typed for you. Disks are
+mounted unlinked, so your image files are never changed and **saved games are lost** when the disk
+comes out. While a program runs, "hey facey, flip the disk" puts in the next one and "hey facey,
+stop the game" resets the C64 (and brings the face back, if it was there). The face moves to the mini
+PC's screen while the C64 is busy, if a screen page is open. Tapes (`.tap`, `.t64`) are not loaded,
+and the program does not change PAL/NTSC or preload the REU.
+
 ## Make your own characters
 
 Four come with it: the tenant, Monty, Juno (a bright, playful woman with the `en_US-amy-medium` voice, which `install.sh` downloads) and Bit, a literal-minded robot with a digital voice like an early home-computer speech synthesizer.
@@ -163,6 +186,7 @@ the rest, there is no authentication: keep ports 6464 and 6465 on your LAN.
 | `bot logs` | what it heard and said |
 | `bot run` | run in this terminal, so you can type to it |
 | `bot launch` | (re)start the program on the C64 |
+| `bot games` | list the games on the Ultimate, for "load ..." |
 | `bot screen` | open the face on the mini PC's screen |
 | `bot config` | edit settings, then `bot restart` |
 | `bot update` | pull the latest and restart |

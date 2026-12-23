@@ -16,6 +16,7 @@ from pathlib import Path
 
 import characters
 import compose
+import finder
 import music
 from config import HOME
 
@@ -25,7 +26,10 @@ KEEP = 40                               # messages of history
 WEB = os.environ.get("WEB", "1") != "0"     # WEB=0 turns searching off
 SHOW = re.compile(r"SHOW:\s*(\S*)")
 PLAY = re.compile(r"PLAY:[ \t]*([^\n]*)")
-PLAY_LINE = re.compile(r"PLAY:[^\n]*\n")   # the whole line: paths hold spaces
+# LOAD: (a program) and FIND: (a tune by name) ask the server to search; it then asks the speaker
+SEARCH = re.compile(r"\b(LOAD|FIND):[ \t]*([^\n]*)")
+COMMANDS = ("PLAY:", "LOAD:", "FIND:")
+COMMAND_LINE = re.compile(r"(?:PLAY|LOAD|FIND):[^\n]*\n")   # the whole line: paths hold spaces
 # "add this to my favourites", "I love this one"
 LIKE = re.compile(
     r"\b(?:add|save|put|keep)\b.*\bfavou?rites?\b|\bfavou?rite (?:this|that)\b|"
@@ -58,6 +62,21 @@ You do have a memory that lasts between sessions: recent conversation is saved,
 and anything the speaker starts with the word "remember" is written down for
 good. Never say you will forget when the machine restarts. Only claim to know
 what is in the conversation or the remembered list.
+"""
+
+
+GAME_RULES = """
+You can start games and programs on the C64. When asked to load, run, start or play a game or
+program, begin your reply with a line reading LOAD: followed by the name as the speaker said it,
+then say only a few words, such as that you are looking. The machine searches its collection,
+and asks the speaker itself if it is not sure, so never claim that it has loaded or that it is
+there.
+"""
+
+TUNE_RULES = """
+When the speaker asks for a particular tune or song by name and it is not in your list, do not say
+you lack it: begin your reply with a line reading FIND: followed by the name, then only a few words.
+The machine searches the whole collection and asks the speaker if it is not sure.
 """
 
 
@@ -99,8 +118,13 @@ def open_page(url: str) -> None:
         print(f"could not open a browser: {e}")
 
 
-def spoken(piece: str, found: set, plays: list | None = None) -> str:
-    """Act on SHOW: and PLAY: lines and take them out of what is said."""
+def spoken(piece: str, found: set, plays: list | None = None, searches: list | None = None) -> str:
+    """Act on SHOW:, PLAY:, LOAD: and FIND: lines and take them out of what is said."""
+    for kind, query in SEARCH.findall(piece):
+        query = query.strip().strip("`'\" .")
+        if searches is not None and query:
+            searches.append((kind, query))
+    piece = SEARCH.sub("", piece)
     for path in PLAY.findall(piece):
         path = path.strip().strip("`'\" ")
         if path.upper().startswith("COMPOSE"):         # a new piece, written while he speaks
@@ -151,6 +175,7 @@ class Brain:
         self.name = name
         self.system = characters.load(name)[1] + RULES
         self.plays: list = []
+        self.searches: list = []
         self.past = HOME / f"history-{name}.json"
         try:
             self.history = json.loads(self.past.read_text(encoding="utf-8"))
@@ -180,7 +205,7 @@ class Brain:
         body["system"] += time.strftime("\nIt is now %A %d %B %Y, %H:%M.")
         if place := os.environ.get("LOCATION"):
             body["system"] += f"\nThe speaker lives in {place}."
-        self.plays = []
+        self.plays, self.searches = [], []
         tunes = music.known() | music.local_set()
         if tunes or os.environ.get("MUSIC_MODE", "facey") != "ultimate":
             body["system"] += music.prompt(text, tunes, self.played())
@@ -194,6 +219,10 @@ class Brain:
                                        " their favourites: say so in a few words.")
                 else:
                     body["system"] += "\nThat tune was already a favourite."
+        if finder.known():
+            body["system"] += GAME_RULES
+        if tunes:
+            body["system"] += TUNE_RULES
         if WEB:
             body["system"] += WEB_RULES
             body["tools"] = [{"type": "web_search_20250305",
@@ -225,7 +254,7 @@ class Brain:
                         if isinstance(results, list):
                             found.update(r.get("url") for r in results)
                         # say whatever came before the search right away
-                        if words := spoken(pending, found, self.plays):
+                        if words := spoken(pending, found, self.plays, self.searches):
                             yield words
                         answer, pending = answer + " ", ""
                         continue
@@ -234,16 +263,16 @@ class Brain:
                     piece = event["delta"].get("text", "")
                     answer += piece
                     pending += piece
-                    while line := PLAY_LINE.search(pending):
-                        spoken(line[0], found, self.plays)      # a path may hold ". "
+                    while line := COMMAND_LINE.search(pending):
+                        spoken(line[0], found, self.plays, self.searches)      # a path may hold ". "
                         pending = pending[:line.start()] + pending[line.end():]
-                    while (match := SENTENCE_END.search(pending)) and not (
-                            "PLAY:" in pending and "\n" not in pending[pending.index("PLAY:"):]):
+                    while (match := SENTENCE_END.search(pending)) and not any(
+                            c in pending and "\n" not in pending[pending.index(c):] for c in COMMANDS):
                         sentence = pending[:match.start()]
                         pending = pending[match.end():]
-                        if words := spoken(sentence, found, self.plays):
+                        if words := spoken(sentence, found, self.plays, self.searches):
                             yield words
-            if words := spoken(pending, found, self.plays):
+            if words := spoken(pending, found, self.plays, self.searches):
                 yield words
             if not answer.strip():
                 raise RuntimeError("claude api: empty reply")

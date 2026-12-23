@@ -39,7 +39,7 @@ COMMAND_MAX = 20.0
 
 def wake_remainder(text: str, names: list):
     """What follows "hey <name>" at the start of text; None if it is not there."""
-    words = re.sub(r"[^a-z' ]", " ", text.lower()).split()
+    words = re.sub(r"[^a-z0-9' ]", " ", text.lower()).split()
 
     def is_name(word: str) -> bool:
         if word in SOUNDS_LIKE:
@@ -69,6 +69,7 @@ class Ears:
         self.muted_until = 0.0          # no wake listening until then
         self.music_until = 0.0          # a tune is playing: the mic would hear it
         self.hands_free = False         # a wake-word capture is under way
+        self.answer_until = 0.0         # a question is on the screen: a reply needs no wake word
         self._lock = threading.Lock()
         self._events: queue.Queue = queue.Queue()
         self._mode = "idle"             # idle, manual (space held) or command
@@ -88,7 +89,8 @@ class Ears:
         return self._rd
 
     def events(self) -> list:
-        """What the wake word brought: ("listening", "") then ("heard", text)."""
+        """What the wake word brought: ("listening", "") then ("heard", text), or ("answer",
+        text) for a reply to a question."""
         try:
             while os.read(self._rd, 64):
                 pass
@@ -110,6 +112,11 @@ class Ears:
         if os.environ.get("WAKE_MUSIC") == "1":
             return
         self.music_until = time.monotonic() + seconds if seconds else 0.0
+
+    def expect(self, seconds: float) -> None:
+        """He asked something: take what is said next, once he has finished, without the
+        wake word (0: no longer)."""
+        self.answer_until = max(self.muted_until, time.monotonic()) + seconds if seconds else 0.0
 
     def finish(self) -> None:
         """Space was pressed while listening for a question: that is all of it."""
@@ -239,7 +246,8 @@ class Ears:
                         capture, segment, loud, quiet = [], [], 0, 0
                     continue
 
-                if now < self.muted_until or now < self.music_until:
+                answering = now < self.answer_until
+                if now < self.muted_until or (now < self.music_until and not answering):
                     pre.clear()
                     segment, loud, quiet = [], 0, 0
                     continue
@@ -268,10 +276,12 @@ class Ears:
                 text = self._transcribe(data_all, prompt="Hey Facey.")
                 rest = wake_remainder(text, self._names()) if text else None
                 if rest is None:
+                    if answering and text:
+                        self._emit("answer", text)
                     continue
                 print(f"\nwoken by: {text}")
                 self._emit("listening")
-                if len(rest.split()) >= 2:      # "hey facey, what time is it"
+                if len(rest.split()) >= 2 or (answering and rest):     # "hey facey, what time is it"
                     self._emit("heard", rest)
                     continue
                 self.hands_free = True

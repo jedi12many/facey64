@@ -1091,7 +1091,7 @@ static void dance_step(void)
         dance_border_rest();
 
     if (!d_mode) {                                  /* the face, while he talks: then back */
-        if (talking || listening || waiting)
+        if (talking || listening || waiting || pop_on)
             d_idle = 0;
         else if (d_idle < 120 && ++d_idle == 120)
             dance_mode(d_scene);
