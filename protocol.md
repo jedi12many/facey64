@@ -14,7 +14,7 @@ One message per sentence, server to C64. Integers are little-endian.
 
 ## C64 to server
 
-Single bytes: `T` start listening, `S` stop and answer, `P` next character, `N` pick a different tune (the server asks the character to play something else), `E` the tune ran out by itself (not when stopped or replaced); the server then sends the next tune, which it prepared while the last one played, unless `MUSIC_AUTOPLAY=0` or the music was stopped.
+Single bytes: `V` (once, on connecting) this program can show pop-ups, `1`-`4` and `X` answer one, `T` start listening, `S` stop and answer, `P` next character, `N` pick a different tune (the server asks the character to play something else), `E` the tune ran out by itself (not when stopped or replaced); the server then sends the next tune, which it prepared while the last one played, unless `MUSIC_AUTOPLAY=0` or the music was stopped.
 
 ## Music (server to C64)
 
@@ -58,6 +58,11 @@ changes, and shown on row 22 ("talking to NAME") when no tune is playing.
 
 `AX` (two bytes, no body) stops the music.
 
+`AP` is the pop-up: `"AP"`, a flag byte (1: the lines are choices to pick from), the number of lines
+(0-4), then the title and each line as a length (at most 36) and ASCII. A title of length 0 with no
+lines takes it away. The C64 only gets it after it has sent `V`, so an older `face.prg` is not sent
+a message it does not know. It answers a question with `1`-`4`, or `X` for no.
+
 ## The screen page
 
 The page on the mini PC's screen (`server/screen.py`, `screen/index.html`) is sent the same `AF`, `AC` and
@@ -65,8 +70,8 @@ The page on the mini PC's screen (`server/screen.py`, `screen/index.html`) is se
 plays the speech itself. SID tunes are not sent to it, but songs from `MUSIC_DIR` are: `AT`, a song number
 (u16) and a title (length u8, UTF-8) tell it to fetch `GET /music/<number>` (with `Range` support; only files
 inside `MUSIC_DIR`) and play it. `AX` (two bytes) stops it and goes to pages as well as the C64. It sends its
-keys back with `POST /key` (`T`, `S`, `P`, `N` for another song, `E` when the song ended, and the header
-`X-Facey: 1`). The C64 and any number of pages can be connected at once.
+keys back with `POST /key` (`T`, `S`, `P`, `N` for another song, `E` when the song ended, `1`-`4` and `X`
+for the pop-up, and the header `X-Facey: 1`). The C64 and any number of pages can be connected at once.
 
 Only the active face is sent `AF`, `AC` and `AL` (see the README: one face at a time); `AX` goes to both.
 The page is also sent `AA` and one byte: 1 when the screen has the face, 0 when the C64 does (it then shows

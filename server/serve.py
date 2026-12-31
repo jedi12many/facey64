@@ -30,7 +30,9 @@ from pathlib import Path
 
 import config  # first: the modules below read settings as they load
 import characters
+import finder
 import music
+import runner
 from brain import MODEL, Brain, load_key
 from ears import Ears
 from launch import launch
@@ -148,6 +150,19 @@ def split_tags(line: str) -> tuple[int | None, int, str]:
 
 
 TALK, DONE, NEXT, ANOTHER, ENDED = b"T", b"S", b"P", b"N", b"E"      # sent by the C64
+CHOICES, CANCEL, HELLO = (b"1", b"2", b"3", b"4"), b"X", b"V"        # answers; V: it can show pop-ups
+ASK_SECONDS, NOTE_SECONDS = 45, 6      # how long a question, and a plain notice, stay up
+
+
+def popup_message(title: str = "", lines: list = (), choose: bool = False) -> bytes:
+    """"AP", flags (1: the lines are numbered choices), how many lines, then the title and
+    each line as a length and ASCII. No title and no lines takes the pop-up away."""
+    def field(text: str, most: int) -> bytes:
+        data = "".join(c if " " <= c < "\x7f" else "?" for c in text)[:most].encode("ascii")
+        return bytes([len(data)]) + data
+    lines = list(lines)[:finder.CHOICES]
+    return (b"AP" + bytes([1 if choose else 0, len(lines)]) + field(title, 36)
+            + b"".join(field(line, 36) for line in lines))
 
 
 def make_ears():
@@ -222,6 +237,12 @@ def main() -> None:
         # It always starts on this machine's screen; the C64 only loads the face when it is given it.
         active = "screen"
         screens.set_active(True)
+
+        asking: list = []               # the files a question on the screen is about
+        popup_until = 0.0               # when the pop-up goes by itself (0: there is none)
+        c64_popups = False              # the C64 program connected now can draw them
+        running = ""                    # the program facey started on the C64
+        was_on_c64 = False              # the face was there when it started, and goes back
 
         def faces() -> bool:
             return bool(client) if active == "c64" else bool(screens.count())
@@ -400,9 +421,190 @@ def main() -> None:
                 print("c64 went away")
                 drop()
 
+        def popup(title: str = "", lines: list = (), choose: bool = False, seconds: float = 0) -> None:
+            nonlocal popup_until
+            popup_until = time.monotonic() + seconds if title or lines else 0.0
+            if active == "c64" and not c64_popups:
+                return
+            try:
+                emit(popup_message(title, lines, choose))
+            except OSError:
+                drop()
+
+        def end_question() -> None:
+            """Take the pop-up away and stop waiting for an answer."""
+            asking.clear()
+            if ears:
+                ears.expect(0)
+            if popup_until:
+                popup()
+
+        def tell(text: str, mood: str = "neutral", after: bool = False) -> float:
+            """A line from the machine itself, in his voice; after: it follows what he is
+            already saying. Returns how long it takes to say."""
+            print(f"facey> {text}")
+            waiting = 0.0
+            if ears:
+                waiting = max(0.0, ears.muted_until - time.monotonic() - 1.5) if after else 0.0
+                ears.mute(30)
+            seconds = 0.0
+            try:
+                for m, fx, pcm in perform(f"/{mood} {text}", None):
+                    seconds += min(len(pcm), MAX_BYTES) / RATE
+                    send(m, pcm, after, fx)
+            except (RuntimeError, OSError, subprocess.CalledProcessError) as e:
+                print(f"error: {e}")
+            if ears:
+                ears.mute(waiting + seconds + 1.0)
+            return waiting + seconds
+
+        def confirm(paths: list, question: str, after: bool = False) -> None:
+            """Show what was found and ask. A key, or a word, picks."""
+            lines = finder.labels(paths)
+            shown = active != "c64" or c64_popups
+            if not shown and len(paths) > 1:        # nothing to read them from: say them all
+                question += " " + " ".join(f"{i}: {finder.name(p)}." for i, p in enumerate(paths, 1))
+            popup(question if len(question) <= 36 else "did you mean?", lines, True, ASK_SECONDS)
+            asking[:] = paths
+            tell(question, "thinking", after)
+            if ears and ears.wake:
+                ears.expect(ASK_SECONDS - 5)
+
+        def find(kind: str, query: str, after: bool = False) -> None:
+            """What LOAD: or FIND: asked for: do it if the name is just right, else ask."""
+            end_question()
+            pool = finder.known() if kind == "LOAD" else sorted(music.known() | music.local_set())
+            exact, paths = finder.search(query, pool, by_ear=kind == "LOAD")
+            if not paths:
+                popup("nothing found", [query], False, NOTE_SECONDS)
+                if kind == "LOAD" and not pool:
+                    tell("I have no list of games yet. Run bot games on the mini PC.", "sad", after)
+                else:
+                    tell(f"I could not find anything like {query}.", "sad", after)
+            elif exact and not (kind == "LOAD" and running):
+                start(paths[0], after)
+            elif exact:
+                confirm(paths, f"That stops {finder.name(running)}. Load it?", after)
+            elif len(paths) == 1:
+                confirm(paths, f"Did you mean {finder.name(paths[0])}?", after)
+            else:
+                confirm(paths, "Which one did you mean?", after)
+
+        def quiet_music() -> None:
+            nonlocal following, ahead, last_now
+            cancel_timers()
+            following, last_now = False, None
+            if ahead:
+                ahead[1].cancel()
+                ahead = None
+            music.NOW = ""
+            if ears:
+                ears.music(0)
+
+        def start(path: str, after: bool = False) -> None:
+            """Play a tune or a song, or start a program on the C64."""
+            nonlocal running, was_on_c64
+            end_question()
+            if os.path.splitext(path)[1].lower() not in finder.KINDS or path not in finder.known():
+                if not music.is_local(path) and not client:
+                    tell("That plays on the C sixty four. Give it the face first.", "sad", after)
+                    return
+                tell(f"Here is {finder.name(path)}.", "happy", after)
+                if music.native(path):
+                    music_later(path, 3)
+                else:
+                    send_tune(path)
+                return
+            here = active == "c64" or (bool(running) and was_on_c64)
+            moved = active == "c64" and bool(screens.count())
+            if moved:
+                set_face("screen")              # the C64 is about to be needed
+            popup("loading", [finder.name(path)], False, NOTE_SECONDS)
+            seconds = tell(f"Loading {finder.name(path)}.", "happy", after)
+            if active == "c64" and client:
+                time.sleep(seconds + 0.5)       # let him say it before he is replaced
+            screens.broadcast(b"AX")
+            quiet_music()
+            try:
+                runner.run(path)
+            except RuntimeError as e:
+                print(f"error: {e}")
+                if moved:
+                    set_face("c64")
+                popup("could not load", [finder.name(path)], False, NOTE_SECONDS)
+                tell("Sorry, I could not load that.", "sad")
+                return
+            running, was_on_c64 = path, here
+            print(f"started {path}")
+            drop()                              # facey's program on the C64 is gone now
+
+        def next_disk() -> None:
+            nonlocal running
+            found = finder.disks(running, finder.known())
+            if len(found) < 2 or os.path.splitext(running)[1].lower() not in runner.DRIVE_MODE:
+                tell("There is no other disk for this one.")
+                return
+            path = found[(found.index(running) + 1) % len(found)] if running in found else found[0]
+            try:
+                runner.mount(path)
+            except RuntimeError as e:
+                print(f"error: {e}")
+                tell("Sorry, I could not change the disk.", "sad")
+                return
+            running = path
+            popup("disk changed", [finder.stem(path)], False, NOTE_SECONDS)
+            tell("The next disk is in.", "happy")
+
+        def stop_program() -> None:
+            """Reset the C64, and bring facey back to it if that is where he was."""
+            nonlocal running
+            try:
+                runner.stop()
+            except RuntimeError as e:
+                print(f"error: {e}")
+                tell("Sorry, I could not stop it.", "sad")
+                return
+            running = ""
+            if was_on_c64:
+                if active == "c64":
+                    threading.Thread(target=start_c64, daemon=True).start()
+                else:
+                    set_face("c64")             # which starts facey's program again
+            else:
+                tell("Stopped.")
+
+        def hear(text: str, unprompted: bool = False, typed: bool = False) -> None:
+            """Something said or typed: an answer, a word about the running program, or else
+            a line for him. unprompted: said without the wake word, so only an answer counts."""
+            if asking:
+                pick = finder.answer(text, len(asking))
+                if pick is not None:
+                    choose(pick)
+                    return
+            if unprompted:
+                if asking:
+                    print(f"not an answer: {text}")
+                return
+            end_question()
+            if running and (what := finder.command(text)):
+                next_disk() if what == "next" else stop_program()
+                return
+            respond(text, heard=not typed)
+
+        def choose(pick: int) -> None:
+            if not asking:
+                return
+            if pick < 0:
+                end_question()
+                tell("All right, never mind.")
+            elif pick < len(asking):
+                start(asking[pick])
+
         def respond(line: str, heard: bool = False) -> None:
             nonlocal last_now, following, ahead
             start = time.monotonic()
+            if brain:
+                brain.searches = []     # a line spoken as typed must not repeat the last search
             if ears:
                 ears.mute(60)           # he must not hear himself
             try:
@@ -444,6 +646,8 @@ def main() -> None:
                     send_tune(brain.plays[-1], job)
                 else:
                     show_now()          # perhaps it was just made a favourite
+                if brain and brain.searches:
+                    find(*brain.searches[-1], after=True)
             except (RuntimeError, OSError, subprocess.CalledProcessError) as e:
                 print(f"error: {e}")
                 if ears:
@@ -477,6 +681,8 @@ def main() -> None:
             word, _, rest = line.partition(" ")
             if word == "/persona":
                 switch(rest.strip())
+            elif word in ("/load", "/find") and rest.strip():
+                find(word[1:].upper(), rest.strip())    # search without asking the model
             elif word in ("/launch", "/stop"):
                 cancel_timers()         # bring facey back now
                 start_c64()
@@ -487,8 +693,11 @@ def main() -> None:
         def do_keys(keys: bytes, source: str) -> None:
             """What the C64 or a screen page asked for, one letter at a time. The face that is
             not active may only ask about music."""
-            nonlocal ahead
+            nonlocal ahead, c64_popups
             for k in (keys[i:i + 1] for i in range(len(keys))):
+                if k == HELLO and source == "c64":
+                    c64_popups = True
+                    continue
                 if source != active and k not in (ANOTHER, ENDED):
                     continue
                 try:
@@ -506,6 +715,10 @@ def main() -> None:
                             ahead = None
                             print("the tune ended; on to the next")
                             send_tune(path, job)
+                    elif k in CHOICES:
+                        choose(int(k) - 1)
+                    elif k == CANCEL:
+                        choose(-1)
                     elif not ears:
                         if k == DONE:
                             send(0, b"")
@@ -520,7 +733,7 @@ def main() -> None:
                         print(f"transcribed in {time.monotonic() - began:.1f}s")
                         print(f"heard> {heard}")
                         if heard:
-                            respond(heard, heard=True)
+                            hear(heard)
                         else:
                             send(0, b"")
                 except Exception as e:
@@ -534,6 +747,7 @@ def main() -> None:
                 return
             if ears:
                 ears.cancel()
+            end_question()              # it was on the other one's screen
             active = name
             screens.set_active(name == "screen")
             if name == "c64" and not client and os.environ.get("C64U_IP") and os.environ.get("AUTOLAUNCH", "1") != "0":
@@ -618,22 +832,30 @@ def main() -> None:
             if watch_stdin:
                 watch.append(sys.stdin)
             try:
-                ready = select.select(watch, [], [])[0]
+                ready = select.select(watch, [], [], max(0.0, popup_until - time.monotonic())
+                                      if popup_until else None)[0]
             except KeyboardInterrupt:
                 break
 
+            if popup_until and time.monotonic() >= popup_until:     # it has been up long enough
+                end_question()
+
             if ears in ready:           # the wake word was heard
                 for kind, text in ears.events():
-                    if not faces():
+                    if not faces() and not running:     # a game has the C64: still listen
                         continue
-                    try:
-                        emit(b"AL" + (b"\x01" if kind == "listening" else b"\x00"))
-                    except OSError:
-                        drop()
+                    if kind == "answer":
+                        hear(text, unprompted=True)
                         continue
+                    if faces():
+                        try:
+                            emit(b"AL" + (b"\x01" if kind == "listening" else b"\x00"))
+                        except OSError:
+                            drop()
+                            continue
                     if kind == "heard":
                         if text:
-                            respond(text, heard=True)
+                            hear(text)
                         else:
                             send(0, b"")
                 print(prompt, end="", flush=True)
@@ -650,6 +872,8 @@ def main() -> None:
             if server in ready:         # new or restarted c64
                 drop()
                 client, addr = server.accept()
+                c64_popups = False          # until it says it can
+                running = ""                # facey is running again, so nothing else is
                 print(f"\nc64 connected from {addr[0]}\n{prompt}", end="",
                       flush=True)
                 show_who()
@@ -675,7 +899,7 @@ def main() -> None:
                 elif line.strip() and not command(line.strip()):
                     if ears:
                         ears.cancel()
-                    respond(line.strip())
+                    hear(line.strip(), typed=True)
                 print(prompt, end="", flush=True)
 
         drop()

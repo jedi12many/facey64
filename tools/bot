@@ -26,6 +26,7 @@ case "${1:-help}" in
     run)     systemctl --user stop $unit 2>/dev/null || true     # in this terminal, to type at it
              exec "$repo/.venv/bin/python" "$repo/server/serve.py" ;;
     sids)    exec "$repo/.venv/bin/python" "$repo/server/music.py" scan ;;
+    games)   exec "$repo/.venv/bin/python" "$repo/server/finder.py" scan ;;
     launch)  exec "$repo/.venv/bin/python" "$repo/server/launch.py" "${@:2}" ;;
     config)  "${EDITOR:-nano}" "$HOME/.facey64/config" ;;
     board)   # a photo of a real board for the face to be made from (bot screen shows it)
@@ -92,5 +93,5 @@ TEMPLATE
     update)  git -C "$repo" pull --ff-only
              "$repo/install.sh"
              desktop_env; systemctl --user restart $unit ;;
-    *)       echo "usage: bot start|stop|restart|status|logs|run|launch [facey77]|screen|app|face c64/screen|board PHOTO|sids|config|new NAME|edit NAME|voice NAME|update" ;;
+    *)       echo "usage: bot start|stop|restart|status|logs|run|launch [facey77]|screen|app|face c64/screen|board PHOTO|sids|games|config|new NAME|edit NAME|voice NAME|update" ;;
 esac

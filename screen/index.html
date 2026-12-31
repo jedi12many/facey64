@@ -7,10 +7,20 @@
 <style>
   html, body { margin: 0; height: 100%; background: #04080f; overflow: hidden; }
   canvas { display: block; width: 100vw; height: 100vh; cursor: none; }
+  #pop { position: fixed; left: 50%; bottom: 11vh; transform: translateX(-50%); box-sizing: border-box; width: min(92vw, 36em);
+         max-height: 78vh; overflow: auto; padding: .9em 1em; font: clamp(14px, 2.4vmin, 26px) monospace; color: #dffaff;
+         background: rgba(6, 18, 30, .94); border: 2px solid #5ee7ff; border-radius: .6em; box-shadow: 0 0 2em rgba(94, 231, 255, .3); }
+  #pop[hidden] { display: none; }
+  #pop h1 { margin: 0 0 .5em; font-size: 1em; color: #5ee7ff; text-transform: uppercase; }
+  #pop button, #pop p { display: block; width: 100%; box-sizing: border-box; margin: .25em 0; padding: .45em .7em; text-align: left; font: inherit; color: inherit; }
+  #pop button { background: rgba(94, 231, 255, .08); border: 1px solid rgba(94, 231, 255, .35); border-radius: .4em; cursor: pointer; }
+  #pop button:hover, #pop button:focus-visible { background: rgba(94, 231, 255, .25); }
+  #pop small { display: block; margin-top: .5em; opacity: .6; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="pop" role="dialog" aria-live="polite" hidden></div>
 <script>
 "use strict";
 /*
@@ -267,6 +277,26 @@ function listen(dt, ducked) {                   // the song's spectrum, in 15 ba
   mus.bass = lerp(mus.bass, bass, 1 - Math.exp(-dt * 12)); mus.level = lerp(mus.level, level, 1 - Math.exp(-dt * 8));
 }
 
+// ---------------------------------------------------------------- the pop-up: only there when facey has something to show
+const pop = document.getElementById("pop");
+let choices = 0;
+function popup(title, lines, choose) {
+  choices = choose ? lines.length : 0;
+  pop.hidden = !title && !lines.length;
+  pop.replaceChildren();
+  if (pop.hidden) return;
+  const add = (tag, text, k) => {
+    const el = pop.appendChild(document.createElement(tag));
+    el.textContent = text;                                      // file names are only ever text
+    if (k) el.addEventListener("click", () => key(k));
+    return el;
+  };
+  add("h1", title);
+  lines.forEach((t, i) => choose ? add("button", (i + 1) + "  " + t, String(i + 1)) : add("p", t));
+  if (choose) { add("button", "X  no, cancel", "X"); add("small", "say yes or a number, or press it"); }
+  lastActive = now;
+}
+
 // ---------------------------------------------------------------- the server's messages
 function parse(buf) {
   let p = 0;
@@ -302,6 +332,19 @@ function parse(buf) {
       owner = !!buf[p + 2]; p += 3;
       if (owner) { lastActive = now; if (state === "listening" || state === "thinking") setState("ready"); }
       else if (!mus.on) setState("idle");
+    } else if (kind === "AP") {                                 // the pop-up: flags, lines, title, then each line
+      if (buf.length - p < 5) break;
+      const texts = [];
+      let q = p + 4;
+      for (let i = 0; i <= buf[p + 3] && q < buf.length; i++) {
+        const n = buf[q];
+        if (q + 1 + n > buf.length) break;
+        texts.push(String.fromCharCode(...buf.slice(q + 1, q + 1 + n))); q += 1 + n;
+      }
+      if (texts.length <= buf[p + 3]) break;                    // the rest has not arrived
+      const [title, ...lines] = texts;
+      popup(title, lines, !!buf[p + 2]);
+      p = q;
     } else if (kind === "AL") {
       if (buf.length - p < 3) break;
       const on = buf[p + 2]; p += 3;
@@ -326,6 +369,7 @@ async function connect() {
     }
   } catch (e) { /* the server is not there yet */ }
   conn = false;
+  popup("", [], false);
   setTimeout(connect, 2000);
 }
 function key(k) { if (!owner && "TSP".includes(k)) return; fetch("/key", { method: "POST", headers: { "X-Facey": "1" }, body: k }).catch(() => {}); }
@@ -338,6 +382,9 @@ function talkButton() {
 addEventListener("keydown", e => {
   startAudio();
   if (e.repeat) return;
+  if (choices && /^[1-4]$/.test(e.key)) { if (+e.key <= choices) key(e.key); return; }
+  if (choices && (e.key === "Escape" || e.key === "x" || e.key === "n")) { key("X"); return; }
+  if (choices && (e.key === "y" || (e.key === "Enter" && e.target === document.body))) { key("1"); return; }
   if (e.key === " ") { e.preventDefault(); talkButton(); }
   else if (e.key === "p" || e.key === "P") key("P");
   else if (e.key === "n" || e.key === "N") key("N");

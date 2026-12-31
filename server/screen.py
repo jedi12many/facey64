@@ -9,7 +9,8 @@ songs from MUSIC_DIR (~/Music) are: the page plays them and the face dances.
     GET  /board.jpg a photo of a board for the face to be made from, if ~/.facey64/board.jpg exists
     GET  /music/N   a song from the library (MUSIC_DIR, ~/Music), with ranges so it can be wound
     GET  /stream    the messages, as they happen, until the page goes away
-    POST /key       one letter from the page: T start listening, S stop, P next character
+    POST /key       one letter from the page: T start listening, S stop, P next character,
+                    1-4 or X to answer a pop-up
     /app, /api/...  the control app (screen/app.html, appapi.py): this machine only unless APP_LAN=1
 
 By default it listens on this machine only (SCREEN_HOST=0.0.0.0 to let other devices on the LAN open
@@ -28,8 +29,9 @@ from config import HOME
 
 PAGE = Path(__file__).resolve().parent.parent / "screen" / "index.html"
 APP = PAGE.with_name("app.html")
-SHOWN = (b"AF", b"AC", b"AL", b"AT", b"AX", b"AA")   # what the page understands
-KEYS = b"TSPNE"                         # what it may send back (N another song, E the song ended)
+SHOWN = (b"AF", b"AC", b"AL", b"AT", b"AX", b"AA", b"AP")   # what the page understands
+KEYS = b"TSPNE1234X"                    # what it may send back (N another song, E the song ended,
+                                        # 1-4 and X answer a pop-up)
 
 
 class Viewer:
@@ -51,6 +53,7 @@ class Screens:
         self.viewers: list[Viewer] = []
         self.lock = threading.Lock()
         self.who = b""                  # the last AC, for pages that open later
+        self.box = b""                  # and the last AP: a question may still be up
         self.resolve = lambda i: None   # song number -> file; serve.py sets it
         # keys from the page arrive here, where the server's main loop is already looking
         self.keys_r, self.keys_w = socket.socketpair()
@@ -73,6 +76,8 @@ class Screens:
         with self.lock:
             if kind == b"AC":
                 self.who = data
+            elif kind == b"AP":
+                self.box = data
             for v in self.viewers:
                 v.put(data)
             self.viewers = [v for v in self.viewers if v.alive]
@@ -113,6 +118,8 @@ class Screens:
             v.put(self.aa)
             if self.who:
                 v.put(self.who)
+            if self.box:
+                v.put(self.box)
             self.viewers.append(v)
         return v
 

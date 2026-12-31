@@ -4,6 +4,7 @@
  *
  * Keys: space starts and stops talking, p next character, c colours, f effects,
  * s sid sounds, h quiet sid hum, r replay, m makeover, q quit.
+ * While a pop-up asks something: 1-4 or return pick, x or n say no.
  * In the facey77 makeover the colour key changes the rain.
  * The server can write its own address into server_patch before uploading.
  * Keep string literals lowercase: cc65 turns uppercase into PETSCII graphics.
@@ -85,6 +86,47 @@ static uint8_t waiting, linger, rain_ticks, fade_ticks, drawn;
 static uint8_t music_was, music_style, music_cut;   /* music_cut: stopped by us, not run out */   /* music_style: facey77 was on, and comes back */
 static uint16_t reu_banks;
 
+/* the pop-up ("AP"): a box under the face, on rows 19 to 24, only while the server
+ * has something to show */
+#define POP_TOP 19
+#define POP_LINES 4
+#define POP_WIDTH 37
+static char pop_text[POP_LINES + 1][POP_WIDTH];     /* the title, then the lines */
+static uint8_t pop_on, pop_count, pop_choose, pop_style;   /* pop_style: facey77 was on */
+
+/* our characters have capitals only: the server's ascii small letters become
+ * capitals. in numbers, since cc65 turns a letter in quotes into petscii */
+static void capitals(char *s)
+{
+    for (; *s; ++s)
+        if (*s >= 0x61 && *s <= 0x7a)
+            *s -= 32;
+}
+
+static void popup_draw(void)
+{
+    uint8_t i, old;
+
+    if (!pop_on)
+        return;
+    for (i = POP_TOP; i < 25; ++i)
+        cclearxy(0, i, 40);
+    /* the title is told apart by colour: the face has the reversed letters */
+    old = textcolor(7);
+    cputsxy(2, POP_TOP, pop_text[0]);
+    textcolor(1);
+    for (i = 0; i < pop_count; ++i) {
+        gotoxy(2, POP_TOP + 1 + i);
+        if (pop_choose)
+            cprintf("%u ", i + 1);
+        cputs(pop_text[i + 1]);
+    }
+    textcolor(15);
+    if (pop_choose)
+        cputsxy(2, 24, "say yes or a number   x: no");
+    textcolor(old);
+}
+
 static int check(const char *step, uint8_t err)
 {
     if (err == ULTIMATE_OK)
@@ -143,6 +185,7 @@ static void draw_face(void)
     mouth = 0;
     draw_mouth(mood, 0);
     draw_panel(mood, 0);
+    popup_draw();                       /* the old face's mouth reaches into it */
 }
 
 /* 0 the original face, 1 the robot's */
@@ -202,6 +245,10 @@ static void show_now(void)
     uint8_t old;
 
     cclearxy(0, 22, 40);
+    if (pop_on) {
+        popup_draw();
+        return;
+    }
     if (!music_on || !now_has) {         /* no tune: say who is listening */
         if (who[0]) {
             old = textcolor(12);
@@ -295,11 +342,15 @@ static void animate(void)
             if (open != mouth) {
                 mouth = open;
                 draw_mouth(mood, open);
+                if (!robot_face)
+                    popup_draw();
             }
             if (++frame >= frames) {
                 talking = 0;
                 linger = 120;
                 draw_mouth(mood, mouth = 0);
+                if (!robot_face)
+                    popup_draw();
                 if (hum)
                     set_hum(1);
             }
@@ -362,6 +413,7 @@ static void status(const char *text)
 {
     cclearxy(0, 21, 40);
     cputsxy(2, 21, text);
+    popup_draw();
 }
 
 static void tell_server(uint8_t byte)
@@ -437,6 +489,7 @@ static void show_help(void)
         cputsxy(1, 23, "space talk p who c colour m makeover");
         cputsxy(1, 24, "f fx s sfx h hum r again x face q quit");
     }
+    popup_draw();
 }
 
 static void apply_theme(void)
@@ -470,6 +523,18 @@ static void set_style(uint8_t which)
 static int command(char key)
 {
     stir();
+    if (pop_on && pop_choose) {         /* the question has the keys it uses */
+        if (key == '\n')
+            key = '1';
+        if (key >= '1' && key < '1' + pop_count) {
+            tell_server(key);           /* the same codes in ascii */
+            return 1;
+        }
+        if (key == 'x' || key == 'n') {
+            tell_server(0x58);          /* ascii "X" */
+            return 1;
+        }
+    }
     if (music_on && (key == 'r' || key == 'f' || key == 's' || key == 'h' || key == 'c'
                      || key == 'm' || key == 'x' || key == '+' || key == '-'))
         return 1;                   /* these do nothing while music plays */
@@ -677,6 +742,7 @@ static int receive_who(void)
         return 0;
     }
     who[header[2]] = 0;
+    capitals(who);
     if (!receive_into(header + 2, 1))   /* and the face that character has */
         return 0;
     set_face(header[2] == 2);
@@ -708,8 +774,63 @@ static int receive_now(void)
         return 0;
     }
     now_title[header[3]] = 0;
+    capitals(now_title);
     now_has = 1;
     show_now();
+    return 1;
+}
+
+/* "AP", flags (1: the lines are choices), how many lines, then the title and each
+ * line as a length and its letters. Nothing at all takes the box away. */
+static int receive_popup(void)
+{
+    uint8_t i;
+    char *to;
+
+    if (!receive_into(header + 2, 2))
+        return 0;
+    pop_choose = header[2] & 1;
+    pop_count = header[3];
+    if (pop_count > POP_LINES) {
+        check("bad header", ULTIMATE_ERR_PROTOCOL);
+        return 0;
+    }
+    for (i = 0; i <= pop_count; ++i) {
+        to = pop_text[i];
+        if (!receive_into(header + 4, 1))
+            return 0;
+        if (header[4] >= POP_WIDTH) {
+            check("bad header", ULTIMATE_ERR_PROTOCOL);
+            return 0;
+        }
+        if (header[4] && !receive_into((uint8_t *)to, header[4]))
+            return 0;
+        to[header[4]] = 0;
+        capitals(to);
+    }
+    stir();
+    if (pop_count || pop_text[0][0]) {
+        if (!pop_on) {
+            if (music_on)
+                dance_mode(0);          /* the face, not the dance, under the box */
+            pop_style = style;
+            pop_on = 1;
+            if (style)
+                set_style(0);           /* rain would bury it */
+        }
+        popup_draw();
+        sting(STING_BLIP);
+    } else if (pop_on) {
+        pop_on = 0;
+        for (i = POP_TOP; i < 25; ++i)
+            cclearxy(0, i, 40);
+        if (pop_style && !music_on)
+            set_style(1);
+        else
+            apply_theme();
+        status("");
+        show_now();
+    }
     return 1;
 }
 
@@ -729,6 +850,8 @@ static int receive_message(void)
         return receive_who();
     if (header[0] == 0x41 && header[1] == 0x4c)     /* ascii "AL": listening begins or ends */
         return receive_listen();
+    if (header[0] == 0x41 && header[1] == 0x50)     /* ascii "AP": the pop-up */
+        return receive_popup();
     if (header[0] == 0x41 && header[1] == 0x4e)     /* ascii "AN": what is playing */
         return receive_now();
     if (header[0] == 0x41 && header[1] == 0x58) {   /* ascii "AX": stop the music */
@@ -885,6 +1008,7 @@ int main(void)
     face_load();
     last = JIFFY;
     set_style(look_wanted);
+    tell_server(0x56);                  /* ascii "V": this one can show pop-ups */
 
     while (receive_message())
         ;
